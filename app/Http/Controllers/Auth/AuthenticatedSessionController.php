@@ -27,6 +27,7 @@ class AuthenticatedSessionController extends Controller
         $request->authenticate();
 
         $request->session()->regenerate();
+        $request->session()->put('desktop_login_at', now()->timestamp);
 
         if (auth()->user()->hasRole('installer')) {
             return redirect()->route('installer.dashboard');
@@ -40,7 +41,9 @@ class AuthenticatedSessionController extends Controller
      */
     public function destroy(Request $request): RedirectResponse
     {
-        Auth::guard('web')->logout();
+        // logoutCurrentDevice: logout() would rotate the remember token and sign the
+        // user out of the mobile app on their phone too
+        Auth::guard('web')->logoutCurrentDevice();
 
         $request->session()->invalidate();
 

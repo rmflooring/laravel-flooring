@@ -36,6 +36,10 @@ return [
 
     'expire_on_close' => env('SESSION_EXPIRE_ON_CLOSE', false),
 
+    // Desktop (web guard) logins are signed out this many hours after signing in,
+    // however active (EnforceDesktopSession). 0 = no cap. Mobile is not affected.
+    'desktop_max_hours' => env('DESKTOP_SESSION_MAX_HOURS', 12),
+
     /*
     |--------------------------------------------------------------------------
     | Session Encryption

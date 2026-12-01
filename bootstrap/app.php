@@ -32,6 +32,9 @@ return Application::configure(basePath: dirname(__DIR__))
         // users can access desktop pages without re-logging in on the web guard
         $middleware->appendToGroup('web', \App\Http\Middleware\SyncMobileAuth::class);
 
+        // Desktop-only login time limits (idle / browser close / max hours); mobile unaffected
+        $middleware->appendToGroup('web', \App\Http\Middleware\EnforceDesktopSession::class);
+
         // ...and it must run BEFORE `auth`. Laravel's priority sort moves Authenticate
         // ahead of SubstituteBindings (and so ahead of this group-appended middleware),
         // which made `auth` on /dashboard see a mobile-only user as a guest → /login,
