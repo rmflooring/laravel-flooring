@@ -17,7 +17,8 @@ class PackingListController extends Controller
             return back()->with('error', 'Packing lists can only be created for delivered pick tickets.');
         }
 
-        // Only allow one packing list per pick ticket
+        // Manual create is only for tickets delivered before packing lists were made
+        // per delivery (recording a delivery now creates its own). Keep one per ticket.
         $existing = PackingList::where('pick_ticket_id', $pickTicket->id)->first();
         if ($existing) {
             return redirect()->route('pages.warehouse.packing-lists.show', $existing)
@@ -37,6 +38,7 @@ class PackingListController extends Controller
     public function show(PackingList $packingList)
     {
         $packingList->load([
+            'items.pickTicketItem.saleItem.room',
             'pickTicket.items.saleItem.room',
             'pickTicket.sale',
             'pickTicket.workOrder.installer',
@@ -65,6 +67,7 @@ class PackingListController extends Controller
     public function pdf(PackingList $packingList)
     {
         $packingList->load([
+            'items.pickTicketItem.saleItem.room',
             'pickTicket.items.saleItem.room',
             'pickTicket.sale',
             'pickTicket.workOrder.installer',

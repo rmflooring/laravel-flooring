@@ -6,6 +6,7 @@ use App\Models\InventoryAllocation;
 use App\Models\InventoryReceipt;
 use App\Models\MicrosoftAccount;
 use App\Models\MicrosoftCalendar;
+use App\Models\PackingList;
 use App\Models\PickTicket;
 use App\Models\PickTicketItem;
 use App\Models\PurchaseOrder;
@@ -368,12 +369,13 @@ class PickTicketService
         ?string $receivedBy = null,
         ?string $deliveryNotes = null,
         array $receiptSelections = [],
-    ): void {
+    ): ?PackingList {
         $pickTicket->loadMissing('items.saleItem');
 
-        DB::transaction(function () use ($pickTicket, $itemQtys, $receivedBy, $deliveryNotes, $receiptSelections) {
+        return DB::transaction(function () use ($pickTicket, $itemQtys, $receivedBy, $deliveryNotes, $receiptSelections) {
             $now              = now();
             $allFullyDelivered = true;
+            $deliveredLines    = []; // what went out on this trip, for its packing list
 
             foreach ($pickTicket->items as $item) {
                 $thisDelivery    = max(0, (float) ($itemQtys[$item->id] ?? 0));
@@ -471,13 +473,30 @@ class PickTicketService
                 }
 
                 if ($thisDelivery > 0) {
-                    // Cap so we never exceed the ordered qty
-                    $newTotal = min($alreadyDelivered + $thisDelivery, $ordered);
+                    // Cap so we never exceed the ordered qty. Rounded to the column's 2dp:
+                    // float addition (e.g. 300 + 284.82 = 584.8199999…) otherwise lands a
+                    // hair under the ordered qty and leaves the ticket stuck at partial.
+                    $newTotal = round(min($alreadyDelivered + $thisDelivery, $ordered), 2);
                     $item->update(['delivered_qty' => $newTotal]);
+
+                    $applied = round($newTotal - $alreadyDelivered, 2);
+                    if ($applied > 0) {
+                        $deliveredLines[] = [
+                            'pick_ticket_item_id'  => $item->id,
+                            'item_name'            => $item->item_name,
+                            'unit'                 => $item->unit,
+                            'quantity'             => $applied,
+                            'previously_delivered' => $alreadyDelivered,
+                            'ordered_qty'          => $ordered,
+                            'sort_order'           => (int) $item->sort_order,
+                        ];
+                    }
+
                     $alreadyDelivered = $newTotal;
                 }
 
-                if ($alreadyDelivered < $ordered) {
+                // Same tolerance as syncOpenTicketLines(), so float noise never counts as short
+                if ($alreadyDelivered + 0.005 < $ordered) {
                     $allFullyDelivered = false;
                 }
             }
@@ -495,6 +514,24 @@ class PickTicketService
                     'notes'        => $noteParts ? trim(($pickTicket->notes ? $pickTicket->notes . "\n" : '') . implode("\n", $noteParts)) : $pickTicket->notes, // append, keep earlier notes
                 ]);
             }
+
+            // One packing list per delivery (partial or full), listing only what went
+            // out on this trip, for the customer / installer to sign.
+            if (! $deliveredLines) {
+                return null;
+            }
+
+            $packingList = PackingList::create([
+                'pick_ticket_id' => $pickTicket->id,
+                'sale_id'        => $pickTicket->sale_id,
+                'received_by'    => $receivedBy,
+                'received_date'  => $now->toDateString(),
+                'delivered_at'   => $now,
+                'notes'          => $deliveryNotes,
+            ]);
+            $packingList->items()->createMany($deliveredLines);
+
+            return $packingList;
         });
     }
 
@@ -502,6 +539,30 @@ class PickTicketService
      * Close out a ticket whose every line is fully delivered: release its
      * inventory allocations, mark it delivered, and roll linked POs forward.
      */
+    /**
+     * Repair for tickets left at partially_delivered although every line is fully
+     * delivered (the float rounding bug fixed 2026-12-03 in deliver()). Finishes
+     * them the same way the last delivery would have. Returns true when it did.
+     */
+    public function completeIfFullyDelivered(PickTicket $pickTicket): bool
+    {
+        if ($pickTicket->status !== 'partially_delivered') {
+            return false;
+        }
+
+        $pickTicket->load('items');
+
+        if ($pickTicket->items->isEmpty() || ! $pickTicket->items->every(
+            fn ($i) => (float) $i->delivered_qty + 0.005 >= (float) $i->quantity
+        )) {
+            return false;
+        }
+
+        DB::transaction(fn () => $this->markFullyDelivered($pickTicket, now()));
+
+        return true;
+    }
+
     private function markFullyDelivered(PickTicket $pickTicket, $now, array $noteParts = []): void
     {
         $allocationIds = $pickTicket->items
@@ -861,6 +922,9 @@ class PickTicketService
                         $item->update(['delivered_qty' => 0]);
                     }
 
+                    // Delivered quantities are reset, so the deliveries' packing lists no longer apply
+                    PackingList::where('pick_ticket_id', $pickTicket->id)->delete();
+
                     // Un-release allocations so stock is reserved again
                     $allocationIds = $pickTicket->items
                         ->pluck('inventory_allocation_id')
@@ -884,6 +948,9 @@ class PickTicketService
                     foreach ($pickTicket->items as $item) {
                         $item->update(['delivered_qty' => 0, 'returned_qty' => 0]);
                     }
+
+                    // Delivered quantities are reset, so the deliveries' packing lists no longer apply
+                    PackingList::where('pick_ticket_id', $pickTicket->id)->delete();
 
                     // Un-release allocations — stock is back in warehouse
                     $allocationIds = $pickTicket->items

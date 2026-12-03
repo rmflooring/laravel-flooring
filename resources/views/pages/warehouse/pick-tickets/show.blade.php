@@ -64,19 +64,18 @@
                                         Edit
                                     </button>
                                 @endif
-                                @if (in_array($pickTicket->status, ['staged', 'partially_delivered']))
+                                {{-- partially_delivered is handled with delivered below, so it also gets Create RFC and its packing lists --}}
+                                @if ($pickTicket->status === 'staged')
                                     <button type="button"
                                             onclick="document.getElementById('pt-deliver-modal').classList.remove('hidden')"
                                             class="inline-flex items-center rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700">
-                                        {{ $pickTicket->status === 'partially_delivered' ? 'Record Delivery' : 'Mark Delivered' }}
+                                        Mark Delivered
                                     </button>
-                                    @if ($pickTicket->status === 'staged')
                                     <button type="button"
                                             onclick="document.getElementById('pt-unstage-modal').classList.remove('hidden')"
                                             class="inline-flex items-center rounded-md border border-red-300 px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 dark:border-red-700 dark:text-red-400 dark:hover:bg-red-900/20">
                                         Unstage
                                     </button>
-                                    @endif
                                 @elseif ($pickTicket->status === 'pending')
                                     <form method="POST" action="{{ route('pages.warehouse.pick-tickets.update-status', $pickTicket) }}">
                                         @csrf @method('PATCH')
@@ -123,29 +122,31 @@
                                         Create RFC
                                     </a>
 
-                                    {{-- Packing List --}}
-                                    @if($packingList)
-                                        <a href="{{ route('pages.warehouse.packing-lists.show', $packingList) }}"
+                                    {{-- Packing Lists: one per delivery (partial or full) --}}
+                                    @php
+                                        $plIcon = '<svg class="mr-1.5 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>';
+                                    @endphp
+                                    @forelse($packingLists as $pl)
+                                        <a href="{{ route('pages.warehouse.packing-lists.show', $pl) }}"
+                                           title="{{ $pl->delivered_at ? 'Delivery of ' . $pl->delivered_at->format('M j, Y g:i A') : 'Packing list' }}"
                                            class="inline-flex items-center rounded-md border border-indigo-400 px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-50 dark:border-indigo-600 dark:text-indigo-400 dark:hover:bg-indigo-900/20">
-                                            <svg class="mr-1.5 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                                      d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-                                            </svg>
-                                            View Packing List
+                                            {!! $plIcon !!}
+                                            {{ $pl->pl_number }}
+                                            @if($pl->delivered_at)
+                                                <span class="ml-1 text-xs font-normal text-indigo-500 dark:text-indigo-300">· {{ $pl->delivered_at->format('M j') }}</span>
+                                            @endif
                                         </a>
-                                    @else
+                                    @empty
+                                        {{-- Delivered before packing lists were created per delivery --}}
                                         <form method="POST" action="{{ route('pages.warehouse.packing-lists.store', $pickTicket) }}">
                                             @csrf
                                             <button type="submit"
                                                     class="inline-flex items-center rounded-md border border-indigo-400 px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-50 dark:border-indigo-600 dark:text-indigo-400 dark:hover:bg-indigo-900/20">
-                                                <svg class="mr-1.5 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                                          d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-                                                </svg>
+                                                {!! $plIcon !!}
                                                 Create Packing List
                                             </button>
                                         </form>
-                                    @endif
+                                    @endforelse
                                 @endif
 
                                 {{-- Revert status --}}

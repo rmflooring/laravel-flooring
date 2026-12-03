@@ -58,10 +58,17 @@
                                    class="font-medium text-indigo-600 hover:underline dark:text-indigo-400">
                                     PT #{{ $packingList->pickTicket->pt_number }}
                                 </a>
-                                @if($packingList->pickTicket->delivered_at)
+                                @php $deliveredOn = $packingList->delivered_at ?? $packingList->pickTicket->delivered_at; @endphp
+                                @if($deliveredOn)
                                     <span class="text-gray-500 dark:text-gray-400">Delivered:</span>
                                     <span class="font-medium text-gray-900 dark:text-white">
-                                        {{ $packingList->pickTicket->delivered_at->format('M j, Y') }}
+                                        {{ $deliveredOn->format($packingList->delivered_at ? 'M j, Y g:i A' : 'M j, Y') }}
+                                    </span>
+                                @endif
+                                @if($packingList->isPerDelivery())
+                                    <span class="text-gray-500 dark:text-gray-400">Status:</span>
+                                    <span class="font-medium text-gray-900 dark:text-white">
+                                        {{ $packingList->linesByRoom()->flatten()->sum('remaining') > 0 ? 'Partial delivery' : 'Final delivery' }}
                                     </span>
                                 @endif
                                 @if($packingList->sale)
@@ -76,15 +83,14 @@
 
                         {{-- Items --}}
                         <div class="px-6 py-4">
-                            @php
-                                $deliveredItems = $packingList->pickTicket->items->filter(fn($item) => (float)$item->delivered_qty > 0);
-                                $itemsByRoom = $deliveredItems->groupBy(fn($item) => $item->saleItem?->sale_room_id ?? 0);
-                            @endphp
+                            @php $perDelivery = $packingList->isPerDelivery(); @endphp
 
-                            @forelse($itemsByRoom as $roomId => $roomItems)
-                                @php $roomName = $roomItems->first()->saleItem?->room?->room_name ?? null; @endphp
+                            @if($perDelivery)
+                                <p class="mb-3 text-xs text-gray-500 dark:text-gray-400">Items handed over on this delivery only.</p>
+                            @endif
 
-                                @if($roomName)
+                            @forelse($packingList->linesByRoom() as $roomName => $lines)
+                                @if($roomName !== '')
                                     <div class="flex items-center gap-2 mb-2 mt-4 first:mt-0">
                                         <svg class="h-4 w-4 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
@@ -94,26 +100,36 @@
                                     </div>
                                 @endif
 
+                                <div class="overflow-x-auto">
                                 <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700 mb-4">
                                     <thead>
                                         <tr class="text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                                             <th class="pb-2 pr-4">Item</th>
-                                            <th class="pb-2 pr-4 text-right">Qty Delivered</th>
+                                            <th class="pb-2 pr-4 text-right">{{ $perDelivery ? 'This Delivery' : 'Qty Delivered' }}</th>
+                                            @if($perDelivery)
+                                                <th class="pb-2 pr-4 text-right">Previously Delivered</th>
+                                                <th class="pb-2 pr-4 text-right">Remaining</th>
+                                            @endif
                                             <th class="pb-2 text-right">Unit</th>
                                         </tr>
                                     </thead>
                                     <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-                                        @foreach($roomItems as $ptItem)
+                                        @foreach($lines as $line)
                                             <tr>
-                                                <td class="py-2 pr-4 text-sm text-gray-900 dark:text-white">{{ $ptItem->item_name }}</td>
+                                                <td class="py-2 pr-4 text-sm text-gray-900 dark:text-white">{{ $line->name }}</td>
                                                 <td class="py-2 pr-4 text-sm font-semibold text-right text-gray-900 dark:text-white">
-                                                    {{ number_format((float)$ptItem->delivered_qty, 2) }}
+                                                    {{ number_format($line->this, 2) }}
                                                 </td>
-                                                <td class="py-2 text-sm text-right text-gray-500 dark:text-gray-400">{{ $ptItem->unit }}</td>
+                                                @if($perDelivery)
+                                                    <td class="py-2 pr-4 text-sm text-right text-gray-500 dark:text-gray-400">{{ number_format($line->previous, 2) }}</td>
+                                                    <td class="py-2 pr-4 text-sm text-right {{ $line->remaining > 0 ? 'font-medium text-amber-700 dark:text-amber-400' : 'text-gray-500 dark:text-gray-400' }}">{{ number_format($line->remaining, 2) }}</td>
+                                                @endif
+                                                <td class="py-2 text-sm text-right text-gray-500 dark:text-gray-400">{{ $line->unit }}</td>
                                             </tr>
                                         @endforeach
                                     </tbody>
                                 </table>
+                                </div>
                             @empty
                                 <p class="text-sm text-gray-500 dark:text-gray-400">No delivered items on this pick ticket.</p>
                             @endforelse

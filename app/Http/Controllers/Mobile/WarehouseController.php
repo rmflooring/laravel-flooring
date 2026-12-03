@@ -103,7 +103,7 @@ class WarehouseController extends Controller
         ]);
 
         try {
-            match ($request->action) {
+            $result = match ($request->action) {
                 'mark_ready'    => $service->markReady($pickTicket),
                 'mark_picked'   => $service->markPicked($pickTicket),
                 'deliver'       => $service->deliver(
@@ -122,7 +122,9 @@ class WarehouseController extends Controller
         }
 
         return redirect()->route('mobile.warehouse.pick-tickets.show', $pickTicket)
-            ->with('success', 'Pick ticket updated.');
+            ->with('success', $result instanceof \App\Models\PackingList
+                ? 'Delivery recorded. Packing list ' . $result->pl_number . ' created.'
+                : 'Pick ticket updated.');
     }
 
     // -----------------------------------------------------------------------

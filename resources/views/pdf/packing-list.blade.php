@@ -116,8 +116,14 @@
         @else
             <div class="info-row">—</div>
         @endif
-        @if($pickTicket->delivered_at)
-            <div class="info-row" style="margin-top:6px"><span class="info-key">Delivered:</span> {{ $pickTicket->delivered_at->format('M j, Y') }}</div>
+        @php $deliveredOn = $packingList->delivered_at ?? $pickTicket->delivered_at; @endphp
+        @if($deliveredOn)
+            <div class="info-row" style="margin-top:6px"><span class="info-key">Delivered:</span> {{ $deliveredOn->format('M j, Y') }}</div>
+        @endif
+        @if($packingList->isPerDelivery())
+            <div class="info-row"><span class="info-key">This delivery:</span>
+                {{ $packingList->linesByRoom()->flatten()->sum('remaining') > 0 ? 'Partial (items still to come)' : 'Final (all items delivered)' }}
+            </div>
         @endif
     </div>
     <div class="info-col">
@@ -146,37 +152,42 @@
     </div>
 </div>
 
-{{-- Items grouped by Room — showing delivered quantities --}}
-@php
-    $deliveredItems = $pickTicket->items->filter(fn($item) => (float)$item->delivered_qty > 0);
-    $itemsByRoom = $deliveredItems->groupBy(fn($item) => $item->saleItem?->sale_room_id ?? 0);
-@endphp
+{{-- Items grouped by Room. Per-delivery lists show this trip's quantities plus
+     what was delivered before and what's still to come; older lists show the
+     pick ticket's running delivered totals. --}}
+@php $perDelivery = $packingList->isPerDelivery(); @endphp
 
-@foreach($itemsByRoom as $roomId => $roomItems)
-    @php $roomName = $roomItems->first()->saleItem?->room?->room_name ?? null; @endphp
-
-    @if($roomName)
+@foreach($packingList->linesByRoom() as $roomName => $lines)
+    @if($roomName !== '')
         <div class="room-header">&#x2302; {{ $roomName }}</div>
     @endif
 
-    <table style="margin-bottom:{{ $roomName ? '16px' : '20px' }}">
+    <table style="margin-bottom:{{ $roomName !== '' ? '16px' : '20px' }}">
         <thead>
             <tr>
-                <th style="width:55%">Item</th>
-                @if(!$roomName)<th style="width:20%">Room</th>@endif
-                <th class="right" style="width:{{ $roomName ? '25%' : '15%' }}; text-align:right">Qty Delivered</th>
-                <th class="right" style="width:20%; text-align:right">Unit</th>
+                @if($perDelivery)
+                    <th style="width:43%">Item</th>
+                    <th class="right" style="width:15%; text-align:right">This Delivery</th>
+                    <th class="right" style="width:15%; text-align:right">Previously</th>
+                    <th class="right" style="width:15%; text-align:right">Remaining</th>
+                    <th class="right" style="width:12%; text-align:right">Unit</th>
+                @else
+                    <th style="width:{{ $roomName !== '' ? '55%' : '45%' }}">Item</th>
+                    <th class="right" style="width:25%; text-align:right">Qty Delivered</th>
+                    <th class="right" style="width:20%; text-align:right">Unit</th>
+                @endif
             </tr>
         </thead>
         <tbody>
-            @foreach($roomItems as $ptItem)
+            @foreach($lines as $line)
                 <tr>
-                    <td>{{ $ptItem->item_name }}</td>
-                    @if(!$roomName)
-                        <td class="info-key">—</td>
+                    <td>{{ $line->name }}</td>
+                    <td class="right" style="font-weight:bold">{{ number_format($line->this, 2) }}</td>
+                    @if($perDelivery)
+                        <td class="right" style="font-weight:normal; color:#555">{{ number_format($line->previous, 2) }}</td>
+                        <td class="right" style="font-weight:normal; color:#555">{{ number_format($line->remaining, 2) }}</td>
                     @endif
-                    <td class="right">{{ number_format((float) $ptItem->delivered_qty, 2) }}</td>
-                    <td class="right" style="font-weight:normal; color:#555">{{ $ptItem->unit }}</td>
+                    <td class="right" style="font-weight:normal; color:#555">{{ $line->unit }}</td>
                 </tr>
             @endforeach
         </tbody>

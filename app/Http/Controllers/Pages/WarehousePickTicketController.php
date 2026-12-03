@@ -68,7 +68,11 @@ class WarehousePickTicketController extends Controller
     {
         $pickTicket->load(['sale', 'workOrder.installer', 'items.saleItem.room', 'creator', 'updater', 'unstagedBy']);
 
-        $packingList = \App\Models\PackingList::where('pick_ticket_id', $pickTicket->id)->first();
+        // One packing list per delivery (older tickets may have a single one covering everything)
+        $packingLists = \App\Models\PackingList::where('pick_ticket_id', $pickTicket->id)
+            ->withCount('items')
+            ->orderBy('id')
+            ->get();
 
         // Items from the sale that can still be added to this PT
         $availableSaleItems = collect();
@@ -127,7 +131,7 @@ class WarehousePickTicketController extends Controller
                 ->values();
         }
 
-        return view('pages.warehouse.pick-tickets.show', compact('pickTicket', 'packingList', 'availableSaleItems', 'availableReceiptsByItemId'));
+        return view('pages.warehouse.pick-tickets.show', compact('pickTicket', 'packingLists', 'availableSaleItems', 'availableReceiptsByItemId'));
     }
 
     public function pdf(PickTicket $pickTicket): Response
@@ -283,7 +287,7 @@ class WarehousePickTicketController extends Controller
         ]);
 
         try {
-            match ($request->action) {
+            $result = match ($request->action) {
                 'mark_ready'     => $service->markReady($pickTicket),
                 'mark_picked'    => $service->markPicked($pickTicket),
                 'deliver'        => $service->deliver(
@@ -298,6 +302,12 @@ class WarehousePickTicketController extends Controller
             };
         } catch (\InvalidArgumentException $e) {
             return back()->with('error', $e->getMessage());
+        }
+
+        // A recorded delivery creates its own packing list — open it, ready to print and sign
+        if ($result instanceof \App\Models\PackingList) {
+            return redirect()->route('pages.warehouse.packing-lists.show', $result)
+                ->with('success', 'Delivery recorded. Packing list ' . $result->pl_number . ' is ready to print and sign.');
         }
 
         return back()->with('success', 'Pick ticket updated.');
