@@ -27,6 +27,7 @@ class IncomingLeadController extends Controller
             'referral_source' => 'nullable|string|max:100',
             'city'            => 'nullable|string|max:100',
             'ip_address'      => 'nullable|string|max:100',
+            'acknowledgment_sms' => 'nullable|string|max:480',
         ]);
 
         // Visitor IP forwarded by the website form. Never reject a lead over a bad value — just drop it.
@@ -34,6 +35,11 @@ class IncomingLeadController extends Controller
         unset($validated['ip_address']);
         if ($ip && Schema::hasColumn('incoming_leads', 'ip_address')) {
             $validated['ip_address'] = $ip;
+        }
+
+        // Website-written confirmation text (rmflooring.ca sends one for estimate requests and contact messages).
+        if (! Schema::hasColumn('incoming_leads', 'acknowledgment_sms')) {
+            unset($validated['acknowledgment_sms']);
         }
 
         $lead = IncomingLead::create($validated);

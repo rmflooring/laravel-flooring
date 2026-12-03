@@ -32,7 +32,20 @@ class ProcessNewLead implements ShouldQueue
         $this->sendAdminEmail($lead, $mailer);
         $this->sendAdminSms($lead, $sms);
 
-        if ($lead->sms_consent) {
+        $this->acknowledge($lead, $sms);
+    }
+
+    /**
+     * The website may supply its own confirmation text — sent to every such lead (a reply to their own request),
+     * unless that number replied STOP before. Otherwise FM's default text goes only to leads that consented to texts.
+     */
+    protected function acknowledge(IncomingLead $lead, SmsService $sms): void
+    {
+        if ($lead->acknowledgment_sms) {
+            if (! $this->optedOut($lead->phone)) {
+                $sms->send($lead->phone, $lead->acknowledgment_sms, 'lead_acknowledgment', $lead);
+            }
+        } elseif ($lead->sms_consent) {
             $this->sendLeadAcknowledgment($lead, $sms);
         }
     }
@@ -120,6 +133,22 @@ class ProcessNewLead implements ShouldQueue
         $message   = "Hi {$firstName}, thanks for reaching out to RM Flooring! We've received your flooring estimate request and will be in touch within 1 business day. — The RM Flooring Team";
 
         $sms->send($lead->phone, $message, 'lead_acknowledgment', $lead);
+    }
+
+    /** Customer with this number replied STOP before. */
+    protected function optedOut(string $phone): bool
+    {
+        $last10 = substr(preg_replace('/\D/', '', $phone), -10);
+        if (strlen($last10) !== 10) {
+            return false;
+        }
+
+        return \App\Models\Customer::where('sms_opted_out', true)
+            ->where(function ($q) use ($last10) {
+                $q->whereRaw("REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone, '-', ''), ' ', ''), '+', ''), '(', ''), ')', ''), '.', '') LIKE ?", ["%{$last10}"])
+                  ->orWhereRaw("REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(mobile, '-', ''), ' ', ''), '+', ''), '(', ''), ')', ''), '.', '') LIKE ?", ["%{$last10}"]);
+            })
+            ->exists();
     }
 
     public function failed(\Throwable $e): void
