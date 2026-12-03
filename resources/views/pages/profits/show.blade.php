@@ -102,6 +102,11 @@
     $profitMargin = $totalSell > 0
         ? ($totalProfit / $totalSell) * 100
         : 0;
+
+    // Cost card: line costs net of vendor credits. Bill surcharges get their own
+    // card, so Sell − Cost − Surcharges = Profit reads straight across.
+    $summaryCost = $totalCost - $totalVendorCredit;
+    $hasSurcharges = $totalBillSurcharges > 0;
 @endphp
 
 <div class="bg-white shadow rounded-lg p-6 mb-6">
@@ -110,7 +115,7 @@
         Profit Summary
     </h2>
 
-    <div class="grid grid-cols-4 gap-6 text-sm">
+    <div class="grid {{ $hasSurcharges ? 'grid-cols-5' : 'grid-cols-4' }} gap-6 text-sm">
 
         <div class="bg-gray-50 border border-gray-200 rounded-lg p-4">
             <p class="text-gray-500">Total Sell</p>
@@ -122,9 +127,20 @@
         <div class="bg-gray-50 border border-gray-200 rounded-lg p-4">
             <p class="text-gray-500">Total Cost</p>
             <p class="text-lg font-semibold" data-summary-cost>
-                ${{ number_format($totalCost, 2) }}
+                ${{ number_format($summaryCost, 2) }}
             </p>
         </div>
+
+        @if ($hasSurcharges)
+        {{-- Freight / fuel / other charges from vendor bills; see the Bill Surcharges card below --}}
+        <div class="rounded-lg border p-4" style="background:#fffbeb; border-color:#fcd34d;">
+            <p style="color:#92400e;">Surcharges</p>
+            <p class="text-lg font-semibold" style="color:#92400e;" data-summary-surcharges>
+                ${{ number_format($totalBillSurcharges, 2) }}
+            </p>
+            <p class="mt-0.5 text-xs" style="color:#b45309;">Included in profit &amp; margin</p>
+        </div>
+        @endif
 
         <div class="bg-gray-50 border border-gray-200 rounded-lg p-4">
             <p class="text-gray-500">Total Profit</p>
@@ -644,8 +660,10 @@ function updateProfitSummaryHeader() {
         totalProfit += parseFloat(room.querySelector('[data-room-profit]')?.dataset.value || 0);
     });
 
-    // Bill surcharges are a sale-level cost — add to cost, subtract from profit
-    const totalBillSurcharges = parseFloat(document.querySelector('[data-total-bill-surcharges]')?.dataset.value || 0);
+    // Bill surcharges are a sale-level cost, subtracted from profit. The element's
+    // attribute is data-total-bill-surcharges, so it's dataset.totalBillSurcharges;
+    // this read dataset.value before, which is always empty, so surcharges were dropped.
+    const totalBillSurcharges = parseFloat(document.querySelector('[data-total-bill-surcharges]')?.dataset.totalBillSurcharges || 0);
     totalProfit -= totalBillSurcharges;
 
     const margin = totalSell > 0
@@ -655,8 +673,9 @@ function updateProfitSummaryHeader() {
     document.querySelector('[data-summary-sell]').textContent =
         '$' + totalSell.toFixed(2);
 
-    // Show cost net of vendor credits but including bill surcharges
-    const adjustedCost = totalSell - totalProfit;
+    // Cost net of vendor credits. Surcharges have their own card (when there are any),
+    // so leave them out here: Sell − Cost − Surcharges = Profit.
+    const adjustedCost = totalSell - totalProfit - totalBillSurcharges;
     document.querySelector('[data-summary-cost]').textContent =
         '$' + adjustedCost.toFixed(2);
 
