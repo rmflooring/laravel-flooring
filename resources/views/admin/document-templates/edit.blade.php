@@ -103,6 +103,7 @@
     (function () {
         const PLACEHOLDERS = {
             '{{customer_name}}':      'John Smith',
+            '{{parent_customer_name}}': 'ABC Restoration Ltd.',
             '{{job_name}}':           'Master Bedroom Renovation',
             '{{job_no}}':             'JOB-2024-001',
             '{{job_site_name}}':      'Smith Residence',

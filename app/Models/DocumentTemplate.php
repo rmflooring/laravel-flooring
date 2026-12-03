@@ -33,6 +33,7 @@ class DocumentTemplate extends Model
     /** Tags always available (opportunity context) */
     public const OPPORTUNITY_TAGS = [
         '{{customer_name}}',
+        '{{parent_customer_name}}',
         '{{job_name}}',
         '{{job_no}}',
         '{{job_site_name}}',

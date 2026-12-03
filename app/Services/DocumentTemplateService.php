@@ -11,6 +11,7 @@ class DocumentTemplateService
     /** Human-readable labels for each merge tag key */
     public const TAG_LABELS = [
         'customer_name'     => 'Customer Name',
+        'parent_customer_name' => 'Parent Customer Name',
         'job_name'          => 'Job Name',
         'job_no'            => 'Job #',
         'job_site_name'     => 'Job Site Name',
@@ -71,7 +72,10 @@ class DocumentTemplateService
         $jobSiteAddress = implode('<br>', array_filter([$jobSiteStreet, $jobSiteCityLine]));
 
         $allVars = [
+            // customer_name prefers the job site client (since 2026-07-20); parent_customer_name
+            // is always the parent customer, e.g. the Front File Label's "Parent Customer" box
             'customer_name'        => $jobSiteName ?: $customerName,
+            'parent_customer_name' => $customerName,
             'job_name'             => $opportunity->job_name ?? '',
             'job_no'               => $opportunity->job_no ?? '',
             'job_site_name'        => $jobSiteName,
