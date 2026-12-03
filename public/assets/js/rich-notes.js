@@ -156,6 +156,27 @@
         if (el.dataset.rnInit) return;
         el.dataset.rnInit = '1';
         el.addEventListener('input', function () { syncHidden(el); });
+
+        // Paste as plain text. Copying from a web page brings its HTML styling along
+        // (fonts, colours, spans) — a 24-char SKU pasted from a supplier site became
+        // ~800 chars of markup and broke the estimate save (2026-12-03). Formatting
+        // is still available from the toolbar.
+        el.addEventListener('paste', function (e) {
+            const data = e.clipboardData || window.clipboardData;
+            if (!data) return;
+            e.preventDefault();
+            const text = data.getData('text/plain').replace(/\r\n?/g, '\n');
+            if (!document.execCommand('insertText', false, text)) {
+                const sel = window.getSelection();
+                if (sel && sel.rangeCount) {
+                    const range = sel.getRangeAt(0);
+                    range.deleteContents();
+                    range.insertNode(document.createTextNode(text));
+                    range.collapse(false);
+                }
+            }
+            syncHidden(el);
+        });
         // Initial sync in case value was pre-populated server-side via innerHTML
         syncHidden(el);
     }
