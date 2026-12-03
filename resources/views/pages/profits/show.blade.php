@@ -115,7 +115,8 @@
         Profit Summary
     </h2>
 
-    <div class="grid {{ $hasSurcharges ? 'grid-cols-5' : 'grid-cols-4' }} gap-6 text-sm">
+    {{-- Column count inline: the compiled Tailwind CSS has no plain grid-cols-5, so the class did nothing and the cards stacked --}}
+    <div class="grid gap-6 text-sm" style="grid-template-columns: repeat({{ $hasSurcharges ? 5 : 4 }}, minmax(0, 1fr));">
 
         <div class="bg-gray-50 border border-gray-200 rounded-lg p-4">
             <p class="text-gray-500">Total Sell</p>
