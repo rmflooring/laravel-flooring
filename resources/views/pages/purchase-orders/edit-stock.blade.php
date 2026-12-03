@@ -126,7 +126,9 @@
                         <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Description, qty, unit, and cost are all editable.</p>
                     </div>
                     <div class="overflow-x-auto">
-                        <table class="w-full text-left text-sm text-gray-700 dark:text-gray-300">
+                        {{-- One shared x-data for rows and Grand Total, so the total follows line edits --}}
+                        <table class="w-full text-left text-sm text-gray-700 dark:text-gray-300"
+                               x-data="poStockItems()">
                             <thead class="border-b border-gray-200 bg-gray-50 text-xs uppercase text-gray-500 dark:border-gray-700 dark:bg-gray-700/40 dark:text-gray-400">
                                 <tr>
                                     <th class="px-6 py-3">Item</th>
@@ -136,8 +138,7 @@
                                     <th class="px-6 py-3 w-28 text-right">Total</th>
                                 </tr>
                             </thead>
-                            <tbody class="divide-y divide-gray-100 dark:divide-gray-700"
-                                   x-data="poStockItems()">
+                            <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
                                 @foreach($purchaseOrder->items as $item)
                                     <tr class="hover:bg-gray-50 dark:hover:bg-gray-700/30">
                                         <td class="px-6 py-3">
@@ -185,7 +186,7 @@
                                 @endforeach
                             </tbody>
                             <tfoot class="border-t-2 border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-700/40">
-                                <tr x-data="poStockItems()">
+                                <tr>
                                     <td colspan="4" class="px-6 py-3 text-right text-sm font-semibold text-gray-900 dark:text-white">Grand Total</td>
                                     <td class="px-6 py-3 text-right text-sm font-semibold text-gray-900 dark:text-white"
                                         x-text="'$' + grandTotal.toLocaleString('en-CA', {minimumFractionDigits:2, maximumFractionDigits:2})">
