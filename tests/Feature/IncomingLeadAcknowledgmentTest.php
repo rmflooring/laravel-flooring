@@ -17,18 +17,17 @@ class IncomingLeadAcknowledgmentTest extends TestCase
     {
         $this->sent = [];
         $sms = Mockery::mock(SmsService::class);
-        $sms->shouldReceive('send')->andReturnUsing(function ($to, $body, $type) {
-            $this->sent[] = compact('to', 'body', 'type');
-
-            return true;
-        });
+        $sms->shouldNotReceive('send');   // confirmations go through the SMS inbox (main line), not the Twilio reminders number
 
         $job = new class(1, $optedOut) extends ProcessNewLead {
+            public array $inbox = [];
             public function __construct(int $id, private bool $stopped) { parent::__construct($id); }
             protected function optedOut(string $phone): bool { return $this->stopped; }
+            protected function sendToInbox(string $phone, string $body): void { $this->inbox[] = ['to' => $phone, 'body' => $body]; }
             public function run(IncomingLead $lead, SmsService $sms): void { $this->acknowledge($lead, $sms); }
         };
         $job->run(new IncomingLead($attributes), $sms);
+        $this->sent = $job->inbox;
 
         return $this->sent;
     }
@@ -40,7 +39,7 @@ class IncomingLeadAcknowledgmentTest extends TestCase
 
         $this->assertCount(1, $sent);
         $this->assertSame('Hi Jane, thanks for your estimate request with RM Flooring!', $sent[0]['body']);
-        $this->assertSame('lead_acknowledgment', $sent[0]['type']);
+        $this->assertSame('604-555-0100', $sent[0]['to']);
     }
 
     public function test_numbers_that_replied_stop_are_skipped(): void

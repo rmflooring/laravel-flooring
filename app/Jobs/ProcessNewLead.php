@@ -43,10 +43,21 @@ class ProcessNewLead implements ShouldQueue
     {
         if ($lead->acknowledgment_sms) {
             if (! $this->optedOut($lead->phone)) {
-                $sms->send($lead->phone, $lead->acknowledgment_sms, 'lead_acknowledgment', $lead);
+                $this->sendToInbox($lead->phone, $lead->acknowledgment_sms);
             }
         } elseif ($lead->sms_consent) {
             $this->sendLeadAcknowledgment($lead, $sms);
+        }
+    }
+
+    /**
+     * Sent from the main line (604-299-4447, VoIP.ms) and recorded in the SMS inbox, so the customer's reply
+     * lands in the same thread in FM and staff can answer from the FM app.
+     */
+    protected function sendToInbox(string $phone, string $body): void
+    {
+        if (! app(\App\Services\SmsPortalSender::class)->fromMainLine($phone, $body, 'lead_acknowledgment')) {
+            Log::warning('[Leads] Confirmation text failed', ['lead_id' => $this->leadId]);
         }
     }
 
@@ -132,7 +143,7 @@ class ProcessNewLead implements ShouldQueue
         $firstName = explode(' ', trim($lead->name))[0];
         $message   = "Hi {$firstName}, thanks for reaching out to RM Flooring! We've received your flooring estimate request and will be in touch within 1 business day. — The RM Flooring Team";
 
-        $sms->send($lead->phone, $message, 'lead_acknowledgment', $lead);
+        $this->sendToInbox($lead->phone, $message);
     }
 
     /** Customer with this number replied STOP before. */

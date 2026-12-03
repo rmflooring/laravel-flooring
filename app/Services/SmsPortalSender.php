@@ -91,6 +91,26 @@ class SmsPortalSender
         return ['ok' => true, 'conversation' => $conversation, 'flash' => $this->sentFlash($smsService)];
     }
 
+    /**
+     * Automated text that should always come from the main line (604-299-4447, VoIP.ms) — e.g. the
+     * "we've received your request" confirmation for a new lead. The number's thread moves to the main
+     * line, the same way it does when a customer texts that line, so their reply lands in the same thread.
+     */
+    public function fromMainLine(string $phone, string $body, string $type = 'portal_outbound'): bool
+    {
+        $smsService = app(VoipMsSmsService::class);
+        $normalized = app(SmsService::class)->normalizePhone($phone);
+
+        if (! $smsService->send($normalized, $body, $type)) {
+            return false;
+        }
+
+        $conversation = SmsConversation::updateOrCreate(['phone' => $normalized], ['channel' => 'voipms', 'status' => 'active']);
+        $this->record($conversation, $body, [], $smsService);
+
+        return true;
+    }
+
     private function serviceFor(?string $channel)
     {
         return $channel === 'voipms' ? app(VoipMsSmsService::class) : app(SmsService::class);
