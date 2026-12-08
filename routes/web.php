@@ -2250,6 +2250,13 @@ Route::prefix('m')->name('mobile.')->group(function () {
 Route::middleware(['auth.mobile'])->prefix('m')->name('mobile.')->group(function () {
     Route::get('/', fn () => view('mobile.home'))->name('home');
 
+    // Push notifications: turn on for this phone, choose types, send a test
+    Route::get('notifications', [\App\Http\Controllers\Mobile\NotificationSettingsController::class, 'index'])->name('notifications');
+    Route::post('notifications/subscribe', [\App\Http\Controllers\Mobile\NotificationSettingsController::class, 'subscribe'])->name('notifications.subscribe');
+    Route::post('notifications/unsubscribe', [\App\Http\Controllers\Mobile\NotificationSettingsController::class, 'unsubscribe'])->name('notifications.unsubscribe');
+    Route::post('notifications/preferences', [\App\Http\Controllers\Mobile\NotificationSettingsController::class, 'updatePreferences'])->name('notifications.preferences');
+    Route::post('notifications/test', [\App\Http\Controllers\Mobile\NotificationSettingsController::class, 'test'])->name('notifications.test');
+
     // SMS inbox on mobile — admin, Manager, and any role given "use sms on mobile"
     Route::prefix('sms')->name('sms.')->middleware('role_or_permission:admin|use sms on mobile')->group(function () {
         Route::get('/', [\App\Http\Controllers\Mobile\SmsController::class, 'index'])->name('index');

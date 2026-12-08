@@ -51,7 +51,14 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'push_preferences' => 'array',
         ];
+    }
+
+    /** Phones / browsers this user turned mobile app notifications on for */
+    public function pushSubscriptions()
+    {
+        return $this->hasMany(\App\Models\PushSubscription::class);
     }
 	
     public function microsoftAccount()

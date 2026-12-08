@@ -40,6 +40,13 @@ Schedule::command('showroom:send-reminders morning')
     ->name('showroom-reminders-morning')
     ->withoutOverlapping();
 
+// Mobile app push reminders — RFMs (estimator / installer) and showroom visits (host),
+// an hour before. Each appointment is reminded once.
+Schedule::command('push:send-reminders')
+    ->everyFiveMinutes()
+    ->name('push-send-reminders')
+    ->withoutOverlapping();
+
 // Sample overdue reminders — runs daily at 9am, emails + SMS customers with overdue samples
 Schedule::command('samples:send-reminders')
     ->dailyAt('09:00')

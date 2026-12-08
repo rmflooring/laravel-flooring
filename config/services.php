@@ -43,6 +43,13 @@ return [
         'webhook_verifier_token' => env('QBO_WEBHOOK_VERIFIER_TOKEN'),
     ],
 
+    // Web push for the mobile app (/m). Keys: php -r 'require "vendor/autoload.php"; print_r(Minishlink\WebPush\VAPID::createVapidKeys());'
+    'webpush' => [
+        'public_key'  => env('VAPID_PUBLIC_KEY'),
+        'private_key' => env('VAPID_PRIVATE_KEY'),
+        'subject'     => env('VAPID_SUBJECT', 'mailto:noreply@rmflooring.ca'),
+    ],
+
     'microsoft' => [
         'client_id'        => env('MICROSOFT_CLIENT_ID'),
         'client_secret'    => env('MICROSOFT_CLIENT_SECRET'),
