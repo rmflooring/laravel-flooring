@@ -80,6 +80,193 @@
                 </div>
             </div>
 
+            {{-- Card held as security --}}
+            @php
+                $isAdmin    = auth()->user()?->hasRole(['admin', 'Admin', 'administrator']);
+                $canManage  = auth()->user()?->can('manage sample checkouts');
+                $lastPurge  = $cardEvents->firstWhere('action', 'purged');
+                $actionText = [
+                    'added' => 'Card added', 'replaced' => 'Card replaced', 'viewed' => 'Full card viewed',
+                    'view_denied' => 'View attempt — wrong password', 'removed' => 'Card deleted',
+                    'purged' => 'Card deleted automatically (all items returned)',
+                ];
+            @endphp
+            @if ($card || $first->checkout_type === 'customer' || $cardEvents->isNotEmpty())
+                <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-sm"
+                     x-data="cardPanel()">
+                    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+                        <h2 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">Card on File</h2>
+                        @if ($cardEvents->isNotEmpty())
+                            <button type="button" @click="showLog = ! showLog" class="text-xs text-blue-600 hover:underline dark:text-blue-400"
+                                    x-text="showLog ? 'Hide history' : 'History'"></button>
+                        @endif
+                    </div>
+
+                    <div class="p-6 space-y-4">
+                        @if ($card)
+                            <div class="flex flex-wrap items-center justify-between gap-4">
+                                <div>
+                                    <div class="text-lg font-mono font-semibold text-gray-900 dark:text-white">{{ $card->masked }}</div>
+                                    <div class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                                        Added {{ $card->updated_at?->format('M j, Y g:i A') }}@if ($card->enteredBy) by {{ $card->enteredBy->name }}@endif
+                                        · deleted automatically once everything is returned
+                                    </div>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    @if ($isAdmin)
+                                        <button type="button" x-show="! revealed && ! asking" @click="asking = true; $nextTick(() => $refs.pw.focus())"
+                                                class="text-sm font-medium text-gray-700 bg-white border border-gray-300 px-3 py-1.5 rounded-lg hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-200 dark:border-gray-600">
+                                            Show Card
+                                        </button>
+                                    @endif
+                                    @if ($canManage && ! $allReturned)
+                                        <button type="button" @click="replacing = ! replacing"
+                                                class="text-sm font-medium text-gray-700 bg-white border border-gray-300 px-3 py-1.5 rounded-lg hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-200 dark:border-gray-600">
+                                            Replace
+                                        </button>
+                                    @endif
+                                    @if ($canManage)
+                                        <form method="POST" action="{{ route('pages.samples.checkouts.card.remove', $checkoutNumber) }}"
+                                              onsubmit="return confirm('Delete this card from Floor Manager? This cannot be undone.')">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit" class="text-sm font-medium text-red-700 bg-red-50 border border-red-200 px-3 py-1.5 rounded-lg hover:bg-red-100">
+                                                Delete
+                                            </button>
+                                        </form>
+                                    @endif
+                                </div>
+                            </div>
+
+                            @if ($isAdmin)
+                                {{-- Password prompt --}}
+                                <form x-show="asking" x-cloak @submit.prevent="reveal()" class="flex flex-wrap items-end gap-3 rounded-lg bg-gray-50 dark:bg-gray-700/50 p-4">
+                                    <div class="flex-1" style="min-width:14rem">
+                                        <label class="block mb-1 text-sm font-medium text-gray-700 dark:text-gray-300">Enter your password to view the card</label>
+                                        <input type="password" x-ref="pw" x-model="password" autocomplete="current-password"
+                                               class="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:text-white dark:border-gray-600">
+                                        <p x-show="error" x-text="error" class="mt-1 text-xs text-red-600"></p>
+                                    </div>
+                                    <button type="submit" :disabled="busy || ! password"
+                                            class="px-4 py-2.5 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-50">
+                                        <span x-text="busy ? 'Checking…' : 'View'"></span>
+                                    </button>
+                                    <button type="button" @click="cancel()" class="px-4 py-2.5 text-sm font-medium text-gray-600 hover:underline">Cancel</button>
+                                </form>
+
+                                {{-- Revealed card (hidden again automatically) --}}
+                                <div x-show="revealed" x-cloak class="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-700 p-4">
+                                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+                                        <div>
+                                            <div class="text-xs text-gray-500 uppercase tracking-wide mb-1">Card Number</div>
+                                            <div class="font-mono text-base font-semibold text-gray-900 dark:text-white" x-text="card.number"></div>
+                                        </div>
+                                        <div>
+                                            <div class="text-xs text-gray-500 uppercase tracking-wide mb-1">Expiry</div>
+                                            <div class="font-mono text-base font-semibold text-gray-900 dark:text-white" x-text="card.expiry"></div>
+                                        </div>
+                                        <div>
+                                            <div class="text-xs text-gray-500 uppercase tracking-wide mb-1">Name on Card</div>
+                                            <div class="text-base font-semibold text-gray-900 dark:text-white" x-text="card.name"></div>
+                                        </div>
+                                    </div>
+                                    <div class="mt-3 flex items-center justify-between text-xs text-amber-800 dark:text-amber-300">
+                                        <span>Hides in <span x-text="countdown"></span>s. This view has been logged.</span>
+                                        <button type="button" @click="hide()" class="font-medium hover:underline">Hide now</button>
+                                    </div>
+                                </div>
+                            @endif
+                        @elseif ($allReturned)
+                            <p class="text-sm text-gray-500 dark:text-gray-400">
+                                @if ($lastPurge)
+                                    Everything was returned, so the card was deleted on {{ $lastPurge->created_at->format('M j, Y') }}.
+                                @else
+                                    No card on file. Everything on this checkout has been returned.
+                                @endif
+                            </p>
+                        @else
+                            <p class="text-sm text-gray-500 dark:text-gray-400">No card on file for this checkout.</p>
+                        @endif
+
+                        {{-- Add / replace --}}
+                        @if ($canManage && ! $allReturned)
+                            @if ($cardVaultReady)
+                                <form method="POST" action="{{ route('pages.samples.checkouts.card.store', $checkoutNumber) }}"
+                                      x-show="{{ $card ? 'replacing' : 'true' }}" @if ($card) x-cloak @endif
+                                      class="space-y-3 {{ $card ? 'border-t border-gray-100 dark:border-gray-700 pt-4' : '' }}">
+                                    @csrf
+                                    @include('pages.samples.partials.card-fields')
+                                    <div class="flex items-center justify-between gap-3">
+                                        <p class="text-xs text-gray-500 dark:text-gray-400">Stored encrypted. Don't record the CVC.</p>
+                                        <button type="submit" class="px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800">
+                                            {{ $card ? 'Replace Card' : 'Save Card' }}
+                                        </button>
+                                    </div>
+                                </form>
+                            @else
+                                <p class="text-sm text-gray-500 bg-gray-50 dark:bg-gray-700 rounded-lg px-3 py-2">
+                                    Card storage isn't set up on this server yet (an admin needs to add CARD_ENCRYPTION_KEY).
+                                </p>
+                            @endif
+                        @endif
+
+                        {{-- History (no card data beyond the last 4) --}}
+                        @if ($cardEvents->isNotEmpty())
+                            <ul x-show="showLog" x-cloak class="border-t border-gray-100 dark:border-gray-700 pt-3 space-y-1 text-xs text-gray-500 dark:text-gray-400">
+                                @foreach ($cardEvents as $event)
+                                    <li>
+                                        {{ $event->created_at?->format('M j, Y g:i A') }} —
+                                        {{ $actionText[$event->action] ?? $event->action }}
+                                        @if ($event->card_last_four) (•••• {{ $event->card_last_four }}) @endif
+                                        @if ($event->user) by {{ $event->user->name }} @endif
+                                    </li>
+                                @endforeach
+                            </ul>
+                        @endif
+                    </div>
+                </div>
+
+                <script>
+                    function cardPanel() {
+                        return {
+                            showLog: false, asking: false, replacing: {{ $errors->hasAny(['card_number', 'card_expiry', 'card_name']) ? 'true' : 'false' }},
+                            password: '', busy: false, error: '',
+                            revealed: false, card: { number: '', expiry: '', name: '' }, countdown: 0, timer: null,
+
+                            async reveal() {
+                                this.busy = true; this.error = '';
+                                try {
+                                    const res = await fetch(@js(route('pages.samples.checkouts.card.reveal', $checkoutNumber)), {
+                                        method: 'POST',
+                                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': @js(csrf_token()) },
+                                        body: JSON.stringify({ password: this.password }),
+                                    });
+                                    const data = await res.json().catch(() => ({}));
+                                    this.password = '';
+                                    if (! res.ok) {
+                                        this.error = res.status === 429 ? 'Too many attempts. Wait a minute and try again.' : (data.message || 'Could not show the card.');
+                                        return;
+                                    }
+                                    this.card = { number: (data.number || '').replace(/(.{4})/g, '$1 ').trim(), expiry: data.expiry, name: data.name };
+                                    this.asking = false; this.revealed = true; this.countdown = 60;
+                                    this.timer = setInterval(() => { if (--this.countdown <= 0) this.hide(); }, 1000);
+                                } catch (e) {
+                                    this.error = 'Could not reach the server.';
+                                } finally {
+                                    this.busy = false;
+                                }
+                            },
+                            hide() {
+                                clearInterval(this.timer);
+                                this.revealed = false;
+                                this.card = { number: '', expiry: '', name: '' };
+                            },
+                            cancel() { this.asking = false; this.password = ''; this.error = ''; },
+                        };
+                    }
+                </script>
+            @endif
+
             {{-- Items --}}
             <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-sm">
                 <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">

@@ -76,4 +76,10 @@ return [
         'api_key' => env('WEBSITE_API_KEY'),
     ],
 
+    // Encryption key for cards held on sample checkouts (separate from APP_KEY).
+    // Generate with: php artisan sample-cards:generate-key
+    'card_vault' => [
+        'key' => env('CARD_ENCRYPTION_KEY'),
+    ],
+
 ];

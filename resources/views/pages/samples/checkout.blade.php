@@ -256,6 +256,33 @@
                     </table>
                 </div>
 
+                {{-- Card held as security (customer checkouts) --}}
+                @unless ($addTo)
+                    <div x-show="type === 'customer'" x-cloak
+                         class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-sm p-6 space-y-4 mb-6">
+                        <div class="flex items-start justify-between gap-4">
+                            <div>
+                                <h2 class="text-base font-semibold text-gray-900 dark:text-white">Card on File <span class="text-sm font-normal text-gray-400">(optional)</span></h2>
+                                <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                                    Held in case samples aren't returned. Stored encrypted; only the last 4 digits are shown afterwards,
+                                    and it's deleted automatically once everything is returned. Don't record the CVC.
+                                </p>
+                            </div>
+                            <svg class="w-6 h-6 text-gray-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z"/>
+                            </svg>
+                        </div>
+
+                        @if (\App\Services\CardVault::isConfigured())
+                            @include('pages.samples.partials.card-fields', ['disabledExpr' => "type !== 'customer'"])
+                        @else
+                            <p class="text-sm text-gray-500 bg-gray-50 dark:bg-gray-700 rounded-lg px-3 py-2">
+                                Card storage isn't set up on this server yet (an admin needs to add CARD_ENCRYPTION_KEY).
+                            </p>
+                        @endif
+                    </div>
+                @endunless
+
                 {{-- 3. Checkout details --}}
                 <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-sm p-6 space-y-4 mb-6">
                     <h2 class="text-base font-semibold text-gray-900 dark:text-white">Checkout Details</h2>

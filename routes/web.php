@@ -2062,6 +2062,20 @@ Route::post('calendar/events/{event}/move', [CalendarEventController::class, 'mo
         ->middleware('role_or_permission:admin|manage sample checkouts')
         ->name('samples.checkouts.return-all');
 
+    // Card held as security on a checkout (encrypted; auto-deleted once everything is returned)
+    Route::post('samples/checkouts/{checkoutNumber}/card', [\App\Http\Controllers\Pages\SampleController::class, 'storeCard'])
+        ->middleware('role_or_permission:admin|manage sample checkouts')
+        ->name('samples.checkouts.card.store');
+
+    Route::delete('samples/checkouts/{checkoutNumber}/card', [\App\Http\Controllers\Pages\SampleController::class, 'removeCard'])
+        ->middleware('role_or_permission:admin|manage sample checkouts')
+        ->name('samples.checkouts.card.remove');
+
+    // Seeing the full card: admins only, and only after re-entering their password
+    Route::post('samples/checkouts/{checkoutNumber}/card/reveal', [\App\Http\Controllers\Pages\SampleController::class, 'revealCard'])
+        ->middleware(['admin', 'throttle:5,1'])
+        ->name('samples.checkouts.card.reveal');
+
     Route::post('samples/checkouts/items/{checkout}/return', [\App\Http\Controllers\Pages\SampleController::class, 'returnManualCheckout'])
         ->middleware('role_or_permission:admin|manage sample checkouts')
         ->name('samples.checkouts.return-manual');

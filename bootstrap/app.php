@@ -59,6 +59,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        //
+        // Card held on a sample checkout: never put it in the session as old input
+        $exceptions->dontFlash(\App\Models\SampleCheckoutCard::FORM_FIELDS);
     })
     ->create();

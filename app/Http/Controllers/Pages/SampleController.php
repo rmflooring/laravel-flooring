@@ -9,12 +9,17 @@ use App\Models\ProductStyle;
 use App\Models\ProductType;
 use App\Models\Sample;
 use App\Models\SampleCheckout;
+use App\Models\SampleCheckoutCard;
+use App\Models\SampleCheckoutCardEvent;
 use App\Models\SampleSet;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\CardVault;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Facades\Storage;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
 
@@ -508,7 +513,7 @@ class SampleController extends Controller
         if ($request->filled('add_to')) {
             $existing = $this->existingCheckoutHead((string) $request->input('add_to'));
             if (! $existing) {
-                return back()->withErrors(['add_to' => 'That checkout could not be found.'])->withInput();
+                return back()->withErrors(['add_to' => 'That checkout could not be found.'])->withInput($request->except(SampleCheckoutCard::FORM_FIELDS));
             }
 
             $request->merge([
@@ -557,14 +562,14 @@ class SampleController extends Controller
         $manualItems = array_values($validated['manual_items'] ?? []);
 
         if (empty($sampleIds) && empty($setIds) && empty($manualItems)) {
-            return back()->withErrors(['sample_ids' => 'Add at least one sample or set.'])->withInput();
+            return back()->withErrors(['sample_ids' => 'Add at least one sample or set.'])->withInput($request->except(SampleCheckoutCard::FORM_FIELDS));
         }
 
         if (! $existing
             && $validated['checkout_type'] === 'customer'
             && empty($validated['customer_id'])
             && empty($validated['customer_name'])) {
-            return back()->withErrors(['customer_name' => 'Please select a customer or enter a name.'])->withInput();
+            return back()->withErrors(['customer_name' => 'Please select a customer or enter a name.'])->withInput($request->except(SampleCheckoutCard::FORM_FIELDS));
         }
 
         if (! $existing && ! empty($validated['customer_id'])) {
@@ -573,6 +578,12 @@ class SampleController extends Controller
             $validated['customer_phone'] = ($validated['customer_phone'] ?? null) ?: $customer->phone;
             $validated['customer_email'] = ($validated['customer_email'] ?? null) ?: $customer->email;
         }
+
+        // Optional card held as security (new customer checkouts only — on an existing
+        // checkout it's added from the checkout page).
+        $card = (! $existing && $validated['checkout_type'] === 'customer')
+            ? $this->validatedCard($request, false)
+            : null;
 
         $samples = Sample::whereIn('id', $sampleIds)->get()->keyBy('id');
         $sets    = SampleSet::whereIn('id', $setIds)->get()->keyBy('id');
@@ -584,13 +595,13 @@ class SampleController extends Controller
             $qty    = (int) ($validated['qty'][$sampleId] ?? 0);
 
             if (! $sample || $qty < 1) {
-                return back()->withErrors(['qty' => 'Invalid quantity submitted.'])->withInput();
+                return back()->withErrors(['qty' => 'Invalid quantity submitted.'])->withInput($request->except(SampleCheckoutCard::FORM_FIELDS));
             }
 
             if ($qty > $sample->available_qty) {
                 return back()
                     ->withErrors(['qty' => "Only {$sample->available_qty} of {$sample->sample_id} available — requested {$qty}."])
-                    ->withInput();
+                    ->withInput($request->except(SampleCheckoutCard::FORM_FIELDS));
             }
         }
 
@@ -600,14 +611,14 @@ class SampleController extends Controller
             if (! $set || $set->status !== 'active') {
                 return back()
                     ->withErrors(['set_ids' => ($set ? $set->set_id : 'A selected set') . ' is no longer available.'])
-                    ->withInput();
+                    ->withInput($request->except(SampleCheckoutCard::FORM_FIELDS));
             }
         }
 
         $batchId        = (string) \Illuminate\Support\Str::uuid();
         $checkoutNumber = $existing?->checkout_number ?? SampleCheckout::generateCheckoutNumber();
 
-        \Illuminate\Support\Facades\DB::transaction(function () use ($validated, $samples, $sets, $sampleIds, $setIds, $manualItems, $batchId, $checkoutNumber, $existing, $request) {
+        \Illuminate\Support\Facades\DB::transaction(function () use ($validated, $samples, $sets, $sampleIds, $setIds, $manualItems, $batchId, $checkoutNumber, $existing, $request, $card) {
             foreach ($sampleIds as $sampleId) {
                 $sample = $samples->get($sampleId);
                 $qty    = (int) $validated['qty'][$sampleId];
@@ -676,6 +687,10 @@ class SampleController extends Controller
                 SampleCheckout::where('checkout_number', $checkoutNumber)
                     ->whereNull('returned_at')
                     ->update(['due_back_at' => $validated['due_back_at']]);
+            }
+
+            if ($card) {
+                app(CardVault::class)->store($checkoutNumber, $card['number'], $card['month'], $card['year'], $card['name'], auth()->id(), $request->ip());
             }
         });
 
@@ -779,8 +794,11 @@ class SampleController extends Controller
         }
 
         return view('pages.samples.checkouts.show', [
-            'checkoutNumber' => $checkoutNumber,
-            'items'          => $items,
+            'checkoutNumber'  => $checkoutNumber,
+            'items'           => $items,
+            'card'            => SampleCheckoutCard::with('enteredBy')->where('checkout_number', $checkoutNumber)->first(),
+            'cardEvents'      => SampleCheckoutCardEvent::with('user')->where('checkout_number', $checkoutNumber)->latest('id')->take(10)->get(),
+            'cardVaultReady'  => CardVault::isConfigured(),
         ]);
     }
 
@@ -820,6 +838,107 @@ class SampleController extends Controller
 
         return redirect()->route('pages.samples.checkouts.show', $checkoutNumber)
             ->with('success', 'Everything in this checkout marked as returned.');
+    }
+
+    // -----------------------------------------------------------------------
+    // CHECKOUTS — card held as security (encrypted, never shows the CVC)
+    // -----------------------------------------------------------------------
+
+    public function storeCard(Request $request, string $checkoutNumber, CardVault $vault)
+    {
+        $open = SampleCheckout::where('checkout_number', $checkoutNumber)->whereNull('returned_at')->exists();
+        abort_unless(SampleCheckout::where('checkout_number', $checkoutNumber)->exists(), 404);
+
+        if (! $open) {
+            return back()->with('error', 'Everything on this checkout has been returned, so there is no card to hold.');
+        }
+
+        $card = $this->validatedCard($request, true);
+
+        $vault->store($checkoutNumber, $card['number'], $card['month'], $card['year'], $card['name'], auth()->id(), $request->ip());
+
+        return redirect()->route('pages.samples.checkouts.show', $checkoutNumber)
+            ->with('success', 'Card ending ' . substr($card['number'], -4) . ' saved. It will be deleted automatically once everything is returned.');
+    }
+
+    public function removeCard(Request $request, string $checkoutNumber, CardVault $vault)
+    {
+        $card = SampleCheckoutCard::where('checkout_number', $checkoutNumber)->firstOrFail();
+
+        $vault->remove($card, 'removed', auth()->id(), $request->ip());
+
+        return redirect()->route('pages.samples.checkouts.show', $checkoutNumber)
+            ->with('success', 'Card ending ' . $card->card_last_four . ' deleted.');
+    }
+
+    /**
+     * Admins only (route middleware), after re-entering their own password.
+     * Every attempt is logged.
+     */
+    public function revealCard(Request $request, string $checkoutNumber, CardVault $vault)
+    {
+        $request->validate(['password' => ['required', 'string']]);
+
+        $card = SampleCheckoutCard::where('checkout_number', $checkoutNumber)->first();
+        if (! $card) {
+            return response()->json(['message' => 'This card has already been deleted.'], 404);
+        }
+
+        if (! Hash::check($request->input('password'), $request->user()->password)) {
+            $vault->log($checkoutNumber, 'view_denied', $card->card_last_four, auth()->id(), $request->ip());
+
+            return response()->json(['message' => 'That password is not correct.'], 422);
+        }
+
+        $vault->log($checkoutNumber, 'viewed', $card->card_last_four, auth()->id(), $request->ip());
+
+        return response()->json($vault->reveal($card))
+            ->header('Cache-Control', 'no-store, private');
+    }
+
+    /**
+     * Read and check the card fields. Returns null when they were all left blank
+     * (and $required is false). Throws a ValidationException otherwise; the card
+     * fields are never flashed back into the session (see bootstrap/app.php).
+     *
+     * @return array{number: string, month: int, year: int, name: string}|null
+     */
+    private function validatedCard(Request $request, bool $required): ?array
+    {
+        $number = CardVault::digits($request->input('card_number'));
+        $expiry = trim((string) $request->input('card_expiry'));
+        $name   = trim((string) $request->input('card_name'));
+
+        if (! $required && $number === '' && $expiry === '' && $name === '') {
+            return null;
+        }
+
+        $errors = [];
+
+        if (! CardVault::isConfigured()) {
+            $errors['card_number'] = 'Card storage is not set up on this server yet (CARD_ENCRYPTION_KEY is missing). Leave the card fields blank.';
+        } elseif (! CardVault::passesLuhn($number)) {
+            $errors['card_number'] = 'That card number is not valid. Please check it.';
+        }
+
+        $parsed = CardVault::parseExpiry($expiry);
+        if (! $parsed) {
+            $errors['card_expiry'] = 'Enter the card expiry as MM/YY.';
+        } elseif (CardVault::isExpired($parsed[0], $parsed[1])) {
+            $errors['card_expiry'] = 'That card has expired.';
+        }
+
+        if ($name === '') {
+            $errors['card_name'] = 'Enter the name on the card.';
+        } elseif (mb_strlen($name) > 100) {
+            $errors['card_name'] = 'The name on the card is too long.';
+        }
+
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        return ['number' => $number, 'month' => $parsed[0], 'year' => $parsed[1], 'name' => $name];
     }
 
     // -----------------------------------------------------------------------

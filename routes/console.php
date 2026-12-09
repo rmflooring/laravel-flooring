@@ -182,3 +182,11 @@ Schedule::command('media:generate-thumbnails')
     ->timezone('America/Vancouver')
     ->name('media-generate-thumbnails')
     ->withoutOverlapping();
+
+// Sample checkout cards: safety net — delete any card whose samples are all back
+// (normally deleted the moment the last item is returned)
+Schedule::command('sample-cards:purge')
+    ->dailyAt('02:45')
+    ->timezone('America/Vancouver')
+    ->name('sample-cards-purge')
+    ->withoutOverlapping();

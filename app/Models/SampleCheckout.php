@@ -55,6 +55,18 @@ class SampleCheckout extends Model
                 $checkout->due_back_at = now()->addDays($days)->toDateString();
             }
         });
+
+        // A card held as security is deleted as soon as the last item on its checkout
+        // comes back (or the checkout's rows are removed).
+        static::saved(function (SampleCheckout $checkout) {
+            if ($checkout->returned_at !== null && $checkout->wasChanged('returned_at')) {
+                app(\App\Services\CardVault::class)->purgeIfFullyReturned($checkout->checkout_number);
+            }
+        });
+
+        static::deleted(function (SampleCheckout $checkout) {
+            app(\App\Services\CardVault::class)->purgeIfFullyReturned($checkout->checkout_number);
+        });
     }
 
     // --- Relationships ---
