@@ -74,9 +74,11 @@
         }
 
         /* ── Room ── */
+        /* Rooms may split across pages (a large room used to jump whole to the
+           next page, leaving page 1 mostly blank). Keep the header with its
+           first rows and never split a single line item — same as sale/invoice PDFs. */
         .room {
             margin-bottom: 18px;
-            page-break-inside: avoid;
         }
         .room-header {
             background-color: #1d4ed8;
@@ -84,6 +86,14 @@
             padding: 5px 10px;
             font-weight: bold;
             font-size: 11px;
+            page-break-inside: avoid;
+            page-break-after: avoid;
+        }
+        .items-table tr {
+            page-break-inside: avoid;
+        }
+        .items-table tr.note-row {
+            page-break-before: avoid;
         }
         .room-header-right {
             float: right;
