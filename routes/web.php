@@ -2264,6 +2264,9 @@ Route::prefix('m')->name('mobile.')->group(function () {
 Route::middleware(['auth.mobile'])->prefix('m')->name('mobile.')->group(function () {
     Route::get('/', fn () => view('mobile.home'))->name('home');
 
+    // PDFs inside the app (a PDF opened as its own page there has no way back)
+    Route::get('document', [\App\Http\Controllers\Mobile\DocumentViewerController::class, 'show'])->name('document');
+
     // Push notifications: turn on for this phone, choose types, send a test
     Route::get('notifications', [\App\Http\Controllers\Mobile\NotificationSettingsController::class, 'index'])->name('notifications');
     Route::post('notifications/subscribe', [\App\Http\Controllers\Mobile\NotificationSettingsController::class, 'subscribe'])->name('notifications.subscribe');

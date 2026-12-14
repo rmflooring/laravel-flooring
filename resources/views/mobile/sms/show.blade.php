@@ -64,14 +64,15 @@
                                 @foreach ($message->media as $i => $item)
                                     @php $mediaUrl = route('mobile.sms.media', [$message, $i]); @endphp
                                     @if (in_array($item['mime'], ['image/jpeg', 'image/png', 'image/gif', 'image/webp']))
-                                        <a href="{{ $mediaUrl }}" target="_blank">
+                                        {{-- Opens in-page: a same-site new tab in the installed app has no way back --}}
+                                        <button type="button" onclick="smsOpenPhoto(@js($mediaUrl))" class="block p-0 border-0 bg-transparent">
                                             <img src="{{ $mediaUrl }}" alt="Picture" loading="lazy"
                                                  class="rounded-lg object-cover" style="max-height:14rem;max-width:100%;">
-                                        </a>
+                                        </button>
                                     @elseif (str_starts_with($item['mime'], 'video/'))
                                         <video src="{{ $mediaUrl }}" controls preload="metadata" class="rounded-lg" style="max-height:14rem;max-width:100%;"></video>
                                     @else
-                                        <a href="{{ $mediaUrl }}" target="_blank" class="text-sm underline">📎 Open attachment</a>
+                                        <a href="{{ $mediaUrl }}" download class="text-sm underline">📎 Open attachment</a>
                                     @endif
                                 @endforeach
                             </div>
@@ -130,7 +131,43 @@
         @endif
     </div>
 
+    {{-- Fullscreen picture viewer --}}
+    <div id="sms-photo-viewer" class="fixed inset-0 flex flex-col" style="display:none;z-index:60;background:#000;">
+        <div class="flex items-center justify-between px-3" style="padding-top:max(env(safe-area-inset-top), 0.75rem);padding-bottom:0.5rem;">
+            <a id="sms-photo-save" href="#" download class="px-3 py-2 text-sm font-medium" style="color:#fff;">Save</a>
+            <button type="button" onclick="smsClosePhoto()" aria-label="Close"
+                    class="flex items-center gap-1 rounded-full px-4 py-2 text-sm font-semibold" style="color:#fff;background:rgba(255,255,255,.18);">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                Close
+            </button>
+        </div>
+        <div class="flex-1 flex items-center justify-center overflow-auto" onclick="if (event.target === this) smsClosePhoto()"
+             style="padding-bottom:env(safe-area-inset-bottom);">
+            <img id="sms-photo-img" src="" alt="Picture" style="max-width:100%;max-height:100%;object-fit:contain;">
+        </div>
+    </div>
+
     <script>
+        // Picture viewer. Also pushes a history entry so the phone's Back button /
+        // gesture closes it instead of leaving the conversation.
+        function smsOpenPhoto(url) {
+            document.getElementById('sms-photo-img').src = url;
+            document.getElementById('sms-photo-save').href = url;
+            document.getElementById('sms-photo-viewer').style.display = 'flex';
+            document.body.style.overflow = 'hidden';
+            history.pushState({ smsPhoto: true }, '');
+        }
+        function smsHidePhoto() {
+            document.getElementById('sms-photo-viewer').style.display = 'none';
+            document.getElementById('sms-photo-img').src = '';
+            document.body.style.overflow = '';
+        }
+        function smsClosePhoto() {
+            if (history.state && history.state.smsPhoto) { history.back(); } else { smsHidePhoto(); }
+        }
+        window.addEventListener('popstate', smsHidePhoto);
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') smsClosePhoto(); });
+
         // Open at the newest message
         document.addEventListener('DOMContentLoaded', () => window.scrollTo(0, document.body.scrollHeight));
     </script>

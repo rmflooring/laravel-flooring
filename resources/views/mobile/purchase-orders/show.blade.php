@@ -124,7 +124,7 @@
     @endif
 
     {{-- Print PDF --}}
-    <a href="{{ route('pages.purchase-orders.pdf', $purchaseOrder) }}" target="_blank"
+    <a href="{{ route('mobile.document', ['src' => route('pages.purchase-orders.pdf', $purchaseOrder, false), 'title' => 'PO ' . $purchaseOrder->po_number]) }}"
        class="flex items-center gap-4 rounded-xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800 px-5 py-4 shadow-sm active:scale-95 transition-transform">
         <div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gray-100 dark:bg-gray-700">
             <svg class="w-6 h-6 text-gray-500 dark:text-gray-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">

@@ -219,5 +219,21 @@
 		}());
 		</script>
 		@endauth
+        {{-- Installed mobile app only: desktop pages opened from it have no back button --}}
+        <div id="pwa-back-bar" style="display:none;position:fixed;left:12px;bottom:calc(env(safe-area-inset-bottom) + 12px);z-index:9999;gap:8px;">
+            <button type="button" onclick="history.length > 1 ? history.back() : (location.href = '{{ url('/m') }}')"
+                    style="display:inline-flex;align-items:center;gap:4px;padding:10px 16px;border-radius:999px;border:0;background:#111827;color:#fff;font-size:14px;font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,.3);">
+                &#8249; Back
+            </button>
+            <a href="{{ url('/m') }}"
+               style="display:inline-flex;align-items:center;padding:10px 16px;border-radius:999px;background:#2563eb;color:#fff;font-size:14px;font-weight:600;text-decoration:none;box-shadow:0 4px 12px rgba(0,0,0,.3);">
+                App home
+            </a>
+        </div>
+        <script>
+            if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true) {
+                document.getElementById('pwa-back-bar').style.display = 'flex';
+            }
+        </script>
     </body>
 </html>
