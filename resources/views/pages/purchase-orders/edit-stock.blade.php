@@ -136,24 +136,29 @@
                                     <th class="px-6 py-3 w-20">Unit</th>
                                     <th class="px-6 py-3 w-28 text-right">Unit Cost</th>
                                     <th class="px-6 py-3 w-28 text-right">Total</th>
+                                    <th class="px-3 py-3 w-12"><span class="sr-only">Delete</span></th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
                                 @foreach($purchaseOrder->items as $item)
-                                    <tr class="hover:bg-gray-50 dark:hover:bg-gray-700/30">
+                                    @php $deleteBlocker = $item->deletionBlocker(); @endphp
+                                    <tr :style="removed[{{ $item->id }}] ? 'opacity:.45;text-decoration:line-through' : ''" class="hover:bg-gray-50 dark:hover:bg-gray-700/30">
                                         <td class="px-6 py-3">
                                             <input type="text"
+                                                   x-bind:disabled="removed[{{ $item->id }}]"
                                                    name="po_items[{{ $item->id }}][item_name]"
                                                    value="{{ old('po_items.' . $item->id . '.item_name', $item->item_name) }}"
                                                    required
                                                    class="block w-full rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 focus:border-blue-500 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white">
-                                            <textarea name="po_items[{{ $item->id }}][po_notes]"
+                                            <textarea x-bind:disabled="removed[{{ $item->id }}]"
+                                                   name="po_items[{{ $item->id }}][po_notes]"
                                                       rows="2"
                                                       placeholder="PO notes..."
                                                       class="mt-1.5 block w-full rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-xs text-gray-700 focus:border-blue-500 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-300">{{ old('po_items.' . $item->id . '.po_notes', $item->po_notes) }}</textarea>
                                         </td>
                                         <td class="px-6 py-3 text-right">
                                             <input type="number"
+                                                   x-bind:disabled="removed[{{ $item->id }}]"
                                                    name="po_items[{{ $item->id }}][quantity]"
                                                    value="{{ old('po_items.' . $item->id . '.quantity', $item->quantity) }}"
                                                    min="0.01" step="any"
@@ -162,6 +167,7 @@
                                         </td>
                                         <td class="px-6 py-3">
                                             <input type="text"
+                                                   x-bind:disabled="removed[{{ $item->id }}]"
                                                    name="po_items[{{ $item->id }}][unit]"
                                                    value="{{ old('po_items.' . $item->id . '.unit', $item->unit) }}"
                                                    placeholder="ea, gal..."
@@ -171,7 +177,8 @@
                                             <div class="relative inline-flex items-center">
                                                 <span class="absolute left-2.5 text-sm text-gray-500">$</span>
                                                 <input type="text" inputmode="decimal"
-                                                       name="po_items[{{ $item->id }}][cost_price]"
+                                                       x-bind:disabled="removed[{{ $item->id }}]"
+                                                   name="po_items[{{ $item->id }}][cost_price]"
                                                        value="{{ old('po_items.' . $item->id . '.cost_price', $item->cost_price) }}"
                                                        @input="recalcRow({{ $item->id }}, $event)"
                                                        onblur="if(this.value!==''&&!isNaN(parseFloat(this.value)))this.value=parseFloat(this.value).toFixed(2)"
@@ -181,6 +188,24 @@
                                         <td class="px-6 py-3 text-right font-semibold"
                                             x-text="'$' + (rows[{{ $item->id }}] ?? {{ $item->cost_total }}).toLocaleString('en-CA', {minimumFractionDigits:2, maximumFractionDigits:2})">
                                             ${{ number_format($item->cost_total, 2) }}
+                                        </td>
+                                        <td class="px-3 py-3 text-center align-top" style="text-decoration:none">
+                                            @if($deleteBlocker)
+                                                <span class="inline-flex text-gray-300 dark:text-gray-600 cursor-not-allowed" title="Can't delete: {{ $deleteBlocker }}">
+                                                    <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0"/></svg>
+                                                </span>
+                                            @else
+                                                <input type="hidden" name="remove_items[]" value="{{ $item->id }}" x-bind:disabled="! removed[{{ $item->id }}]">
+                                                <button type="button" @click="toggleRemove({{ $item->id }})"
+                                                        :title="removed[{{ $item->id }}] ? 'Keep this item' : 'Delete this item from the PO'"
+                                                        class="inline-flex text-gray-400 hover:text-red-600 dark:hover:text-red-400" style="text-decoration:none">
+                                                    <svg x-show="! removed[{{ $item->id }}]" class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0"/></svg>
+                                                    <span x-show="removed[{{ $item->id }}]" x-cloak class="text-xs font-semibold text-blue-600 dark:text-blue-400">Undo</span>
+                                                </button>
+                                            @endif
+                                            @error('remove_items.' . $item->id)
+                                                <div class="mt-1 text-xs text-red-600" style="min-width:8rem">{{ $message }}</div>
+                                            @enderror
                                         </td>
                                     </tr>
                                 @endforeach
@@ -192,7 +217,16 @@
                                         x-text="'$' + grandTotal.toLocaleString('en-CA', {minimumFractionDigits:2, maximumFractionDigits:2})">
                                         ${{ number_format($purchaseOrder->items->sum('cost_total'), 2) }}
                                     </td>
+                                    <td></td>
                                 </tr>
+                                <tr x-show="removedCount > 0" x-cloak>
+                                    <td colspan="6" class="px-6 py-2 text-right text-xs font-medium text-red-600 dark:text-red-400">
+                                        <span x-text="removedCount"></span> <span x-text="removedCount === 1 ? 'item' : 'items'"></span> will be deleted from this PO when you save.
+                                    </td>
+                                </tr>
+                                @error('remove_items')
+                                    <tr><td colspan="6" class="px-6 py-2 text-right text-xs font-medium text-red-600">{{ $message }}</td></tr>
+                                @enderror
                             </tfoot>
                         </table>
                     </div>
@@ -469,8 +503,16 @@
         );
         return {
             rows: { ...initial },
+            removed: {},
+            get removedCount() {
+                return Object.values(this.removed).filter(Boolean).length;
+            },
+            toggleRemove(id) {
+                this.removed[id] = ! this.removed[id];
+                if (this.qtyErrors) delete this.qtyErrors[id];
+            },
             get grandTotal() {
-                return Object.values(this.rows).reduce((s, v) => s + v, 0);
+                return Object.entries(this.rows).reduce((s, [id, v]) => s + (this.removed[id] ? 0 : v), 0);
             },
             recalcRow(id, event) {
                 const row  = event.target.closest('tr');

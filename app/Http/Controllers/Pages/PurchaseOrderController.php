@@ -995,6 +995,8 @@ class PurchaseOrderController extends Controller
             'po_items.*.po_notes'    => ['nullable', 'string'],
             'po_items.*.item_name'   => ['nullable', 'string', 'max:255'],
             'po_items.*.unit'        => ['nullable', 'string', 'max:50'],
+            'remove_items'           => ['nullable', 'array'],
+            'remove_items.*'         => ['integer'],
             'new_items'              => ['nullable', 'array'],
             'new_items.*'            => ['integer', 'exists:sale_items,id'],
             'new_qty'                => ['nullable', 'array'],
@@ -1012,6 +1014,36 @@ class PurchaseOrderController extends Controller
             return back()
                 ->withErrors(['vendor_order_number' => 'A vendor order number is required to mark this PO as Ordered.'])
                 ->withInput();
+        }
+
+        $removedMessage = '';
+
+        // Lines being deleted: check them all before changing anything
+        $itemsToRemove = $purchaseOrder->items()
+            ->whereIn('id', array_map('intval', $data['remove_items'] ?? []))
+            ->get();
+
+        if ($itemsToRemove->isNotEmpty()) {
+            $removeErrors = [];
+            foreach ($itemsToRemove as $poItem) {
+                if ($reason = $poItem->deletionBlocker()) {
+                    $removeErrors["remove_items.{$poItem->id}"] = '"' . $poItem->item_name . '" can\'t be deleted: ' . $reason;
+                }
+            }
+
+            $newItemCount = ! $isStock ? count($data['new_items'] ?? []) : 0;
+            if ($itemsToRemove->count() >= $purchaseOrder->items()->count() && $newItemCount === 0) {
+                $removeErrors['remove_items'] = 'A PO needs at least one item. To drop everything, cancel or delete the PO instead.';
+            }
+
+            if ($removeErrors) {
+                return back()->withErrors($removeErrors)->withInput();
+            }
+
+            // Their qty/cost fields aren't submitted, but don't update them if they were
+            foreach ($itemsToRemove as $poItem) {
+                unset($data['po_items'][$poItem->id]);
+            }
         }
 
         $resolvedAddress = $this->resolveDeliveryAddress(
@@ -1122,6 +1154,17 @@ class PurchaseOrderController extends Controller
             }
         }
 
+        // Delete the lines marked for removal. On a sale PO, the sale item is freed up
+        // and shows again under "Add Items from Sale".
+        if ($itemsToRemove->isNotEmpty()) {
+            $removedNames = $itemsToRemove->pluck('item_name')->all();
+            PurchaseOrderItem::whereIn('id', $itemsToRemove->pluck('id'))->delete();
+            $purchaseOrder->unsetRelation('items');
+
+            $removedMessage = ' Removed: ' . implode(', ', $removedNames) . '.'
+                . ($purchaseOrder->status === 'ordered' ? ' This PO was already ordered, so let the vendor know.' : '');
+        }
+
         // Add new items from sale (sale-linked POs in pending/ordered status only)
         if (
             ! $isStock &&
@@ -1198,7 +1241,7 @@ class PurchaseOrderController extends Controller
 
         return redirect()
             ->route('pages.purchase-orders.show', $purchaseOrder)
-            ->with('success', 'Purchase order updated.')
+            ->with('success', 'Purchase order updated.' . $removedMessage)
             ->with('warning', $warning);
     }
 

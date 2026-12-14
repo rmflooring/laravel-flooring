@@ -63,4 +63,35 @@ class PurchaseOrderItem extends Model
     {
         return $this->remainingQty() <= 0;
     }
+
+    // ── Deleting a line ─────────────────────────────────────────────────────
+
+    public function billItems(): HasMany
+    {
+        return $this->hasMany(BillItem::class, 'purchase_order_item_id');
+    }
+
+    public function returnItems(): HasMany
+    {
+        return $this->hasMany(InventoryReturnItem::class, 'purchase_order_item_id');
+    }
+
+    /**
+     * Why this line can't be deleted from its PO, or null if it can. Once stock has
+     * been received, billed or returned against a line, that history depends on it.
+     */
+    public function deletionBlocker(): ?string
+    {
+        if ($this->receivedQty() > 0) {
+            return 'Stock has already been received on this line.';
+        }
+        if ($this->billItems()->exists()) {
+            return 'This line is on a vendor bill.';
+        }
+        if ($this->returnItems()->exists()) {
+            return 'This line has a return to vendor.';
+        }
+
+        return null;
+    }
 }
