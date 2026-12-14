@@ -64,6 +64,44 @@ class PurchaseOrderItem extends Model
         return $this->remainingQty() <= 0;
     }
 
+    // ── Lines cut loose from their sale ─────────────────────────────────────
+
+    /**
+     * A line on a sale PO that no longer matches anything on that sale — e.g. the
+     * product was changed on the sale, so saving it couldn't re-link this line.
+     * Receiving it won't reserve stock for the job or make a pick ticket.
+     */
+    public function isDetachedFromSale(): bool
+    {
+        $po = $this->purchaseOrder;
+        if (! $po || ! $po->sale_id) {
+            return false;
+        }
+        if (! $this->sale_item_id) {
+            return true;
+        }
+
+        $saleItem = $this->saleItem;
+
+        return ! $saleItem
+            || $saleItem->is_removed
+            || (int) $saleItem->sale_id !== (int) $po->sale_id;
+    }
+
+    /**
+     * Unreceived lines on this sale's open POs that are no longer on the sale.
+     */
+    public static function detachedForSale(int $saleId): \Illuminate\Support\Collection
+    {
+        return static::with(['purchaseOrder', 'saleItem', 'receipts'])
+            ->whereHas('purchaseOrder', fn ($q) => $q->where('sale_id', $saleId)->where('status', '<>', 'cancelled'))
+            ->orderBy('purchase_order_id')
+            ->orderBy('sort_order')
+            ->get()
+            ->filter(fn (self $item) => $item->isDetachedFromSale() && $item->remainingQty() > 0)
+            ->values();
+    }
+
     // ── Deleting a line ─────────────────────────────────────────────────────
 
     public function billItems(): HasMany

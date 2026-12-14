@@ -28,6 +28,9 @@
         {{ session('success') }}
     </div>
 @endif
+@can('view purchase orders')
+    @include('pages.sales.partials.detached-po-lines')
+@endcan
 
                 <div class="flex items-center gap-2">
 

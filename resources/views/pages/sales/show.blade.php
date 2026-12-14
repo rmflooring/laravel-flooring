@@ -2,6 +2,10 @@
     <div class="py-6">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
 
+            @can('view purchase orders')
+                @include('pages.sales.partials.detached-po-lines')
+            @endcan
+
             {{-- Header --}}
             <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>

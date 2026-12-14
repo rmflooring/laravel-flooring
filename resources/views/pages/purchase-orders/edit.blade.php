@@ -173,6 +173,7 @@
                                     <tr :style="removed[{{ $item->id }}] ? 'opacity:.45;text-decoration:line-through' : ''" class="hover:bg-gray-50 dark:hover:bg-gray-700/30 {{ $inGroup ? 'bg-indigo-50/40 dark:bg-indigo-900/10' : '' }}">
                                         <td class="px-6 py-3">
                                             <div class="font-medium text-gray-900 dark:text-white">{{ $item->item_name }}</div>
+                                            <x-po.detached-badge :item="$item" :po="$purchaseOrder" />
                                             @if($item->saleItem?->room)
                                                 <div class="text-xs text-gray-500 dark:text-gray-400">{{ $item->saleItem->room->room_name ?: 'Unnamed Room' }}</div>
                                             @endif
@@ -578,6 +579,7 @@
                                                 <tr class="hover:bg-gray-50 dark:hover:bg-gray-700/30 {{ $remaining <= 0 ? 'opacity-60' : '' }}">
                                                     <td class="px-4 py-3">
                                                         <div class="font-medium text-gray-900 dark:text-white">{{ $item->item_name }}</div>
+                                                        <x-po.detached-badge :item="$item" :po="$purchaseOrder" />
                                                         @if ($item->po_notes)
                                                             <div class="mt-0.5 text-xs text-gray-500 dark:text-gray-400 whitespace-pre-line">{{ $item->po_notes }}</div>
                                                         @endif

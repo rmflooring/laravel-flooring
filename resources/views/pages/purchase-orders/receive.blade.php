@@ -30,6 +30,17 @@
                 </p>
             </div>
 
+            {{-- Lines no longer on the sale (product changed there after ordering) --}}
+            @php $detachedLines = $purchaseOrder->sale_id ? $purchaseOrder->items->each(fn ($i) => $i->setRelation('purchaseOrder', $purchaseOrder))->filter(fn ($i) => $i->isDetachedFromSale() && $i->remainingQty() > 0) : collect(); @endphp
+            @if ($detachedLines->isNotEmpty())
+                <div class="mb-6 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200">
+                    <span class="font-semibold">{{ $detachedLines->pluck('item_name')->implode(', ') }}</span>
+                    {{ $detachedLines->count() === 1 ? 'is' : 'are' }} no longer on the sale, usually because the product was changed there.
+                    Receiving {{ $detachedLines->count() === 1 ? 'it' : 'them' }} won't reserve stock for the job or make a pick ticket.
+                    Edit the PO to add the new product from the sale and delete the old line.
+                </div>
+            @endif
+
             {{-- Validation errors --}}
             @if ($errors->any())
                 <div class="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-gray-800">
@@ -92,6 +103,7 @@
                                     <tr class="hover:bg-gray-50 dark:hover:bg-gray-700/30 {{ $remaining <= 0 ? 'opacity-60' : '' }}">
                                         <td class="px-6 py-4">
                                             <div class="font-medium text-gray-900 dark:text-white">{{ $item->item_name }}</div>
+                                            <x-po.detached-badge :item="$item" :po="$purchaseOrder" />
                                             @if ($item->saleItem?->room)
                                                 <div class="text-xs text-gray-500 dark:text-gray-400">{{ $item->saleItem->room->room_name ?: 'Unnamed Room' }}{{ $item->vendor_group ? ' · combined for vendor' : '' }}</div>
                                             @endif

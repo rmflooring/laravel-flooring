@@ -17,6 +17,9 @@
                 <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <div class="text-sm">
                         <div class="font-medium text-gray-900 dark:text-white">{{ $line->item_name }}</div>
+                        @foreach ($line->members as $member)
+                            <x-po.detached-badge :item="$member" :po="$purchaseOrder" />
+                        @endforeach
                         <div class="text-xs text-gray-600 dark:text-gray-400">
                             Ordered {{ $line->quantity }} {{ $line->unit }}@if ($line->remaining < $line->quantity) · <strong>{{ $line->remaining }} still to receive</strong>@endif ·
                             {{ $line->members->map(fn ($m) => ($m->saleItem?->room?->room_name ?: 'Unnamed Room') . ' ' . (float) $m->quantity)->implode(', ') }}

@@ -246,6 +246,17 @@
                 </div>
             @endif
 
+            {{-- Lines no longer on the sale (product changed there after ordering) --}}
+            @php $detachedLines = $purchaseOrder->sale_id ? $purchaseOrder->items->each(fn ($i) => $i->setRelation('purchaseOrder', $purchaseOrder))->filter(fn ($i) => $i->isDetachedFromSale() && $i->remainingQty() > 0) : collect(); @endphp
+            @if ($detachedLines->isNotEmpty())
+                <div class="mb-6 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200">
+                    <span class="font-semibold">{{ $detachedLines->pluck('item_name')->implode(', ') }}</span>
+                    {{ $detachedLines->count() === 1 ? 'is' : 'are' }} no longer on the sale, usually because the product was changed there.
+                    Receiving {{ $detachedLines->count() === 1 ? 'it' : 'them' }} won't reserve stock for the job or make a pick ticket.
+                    Edit the PO to add the new product from the sale and delete the old line.
+                </div>
+            @endif
+
             {{-- Receiving progress (based on inventory receipts, not the status) --}}
             @if ($purchaseOrder->hasReceipts() && in_array($purchaseOrder->status, ['pending', 'ordered']))
                 <div class="mb-6 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200">
@@ -357,6 +368,9 @@
                                     <tr class="bg-indigo-50/50 dark:bg-indigo-900/10">
                                         <td class="px-6 py-4">
                                             <div class="font-medium text-gray-900 dark:text-white">{{ $line->item_name }}</div>
+                                            @foreach ($line->members as $member)
+                                                <x-po.detached-badge :item="$member" :po="$purchaseOrder" />
+                                            @endforeach
                                             <div class="mt-1 flex flex-wrap items-center gap-2">
                                                 <span class="inline-flex items-center rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300">
                                                     Combined for vendor · {{ $line->members->count() }} rooms
@@ -401,6 +415,7 @@
                                 <tr class="hover:bg-gray-50 dark:hover:bg-gray-700/30">
                                     <td class="px-6 py-4">
                                         <div class="font-medium text-gray-900 dark:text-white">{{ $item->item_name }}</div>
+                                        <x-po.detached-badge :item="$item" :po="$purchaseOrder" />
                                         @if($item->po_notes)
                                             <div class="mt-1 text-xs text-gray-500 dark:text-gray-400 whitespace-pre-line">{{ $item->po_notes }}</div>
                                         @endif
