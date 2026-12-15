@@ -263,13 +263,19 @@ class GraphMailService
     /**
      * Fetch unread messages from a mailbox.
      * Returns an array of { id, subject, receivedDateTime }.
+     *
+     * $subjectStartsWith narrows it on Microsoft's side (e.g. "Accepted"), so a busy inbox
+     * doesn't push the messages you want past $top.
      */
-    public function getUnreadMessages(string $userEmail, int $top = 50, ?string $since = null): array
+    public function getUnreadMessages(string $userEmail, int $top = 50, ?string $since = null, ?string $subjectStartsWith = null): array
     {
         $token  = $this->getAppToken();
         $filter = 'isRead eq false';
         if ($since) {
             $filter .= " and receivedDateTime ge {$since}";
+        }
+        if ($subjectStartsWith !== null && $subjectStartsWith !== '') {
+            $filter .= " and startswith(subject,'" . str_replace("'", "''", $subjectStartsWith) . "')";
         }
         $response = Http::withToken($token)->acceptJson()->get(
             "https://graph.microsoft.com/v1.0/users/{$userEmail}/messages",
