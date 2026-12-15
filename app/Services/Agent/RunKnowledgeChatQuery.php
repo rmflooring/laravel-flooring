@@ -64,6 +64,22 @@ class RunKnowledgeChatQuery
         repeating an earlier answer's figures — they may have changed since.
         TEXT;
 
+    /**
+     * The Agent page does what this assistant can't: find customers and jobs and change
+     * them. Pointed to only for users who can open it (admin or "view opportunities").
+     */
+    private const AGENT_PAGE_PROMPT = <<<'TEXT'
+
+        Some requests belong on the Agent page instead (it's "Agent" in the left-hand menu):
+        finding a customer or job by name, phone, address or claim/job number; where a job is
+        at (its measure, estimates, sales, work orders, pick tickets); creating customers or
+        opportunities; changing a job's status, PM or job number; booking or changing a site
+        measure (RFM). You can't do those here. When asked for one, say so in a sentence and
+        tell them to use the Agent page, using exactly the words "Agent page". Still answer
+        any part of the question your own tools do cover (e.g. a work order status lookup by
+        WO number, or an estimate by estimate number).
+        TEXT;
+
     public function __construct(
         private AgentRunner $runner,
         private KnowledgeSearchService $searchKnowledgeBase,
@@ -81,11 +97,12 @@ class RunKnowledgeChatQuery
 
         $toolsUsed = [];
         $sourceRefs = [];
+        $canUseAgentPage = $user->hasRole('admin') || $user->can('view opportunities');
 
         $run = $this->runner->run(
             $messages,
             AgentToolRegistry::forChat(),
-            self::SYSTEM_PROMPT,
+            self::SYSTEM_PROMPT . ($canUseAgentPage ? self::AGENT_PAGE_PROMPT : ''),
             function (array $toolUse) use ($user, &$toolsUsed, &$sourceRefs): array {
                 $toolsUsed[] = $toolUse['name'];
                 [$result, $refs] = $this->dispatchTool($user, $toolUse);
@@ -101,6 +118,11 @@ class RunKnowledgeChatQuery
             'final' => $run['text'] ?: 'I wasn\'t able to come up with an answer to that.',
             default => 'I wasn\'t able to fully answer that within the allowed number of steps — try rephrasing or narrowing the question.',
         };
+
+        // A pointer to the Agent page gets a link under the answer
+        if ($canUseAgentPage && $run['outcome'] === 'final' && stripos($answer, 'Agent page') !== false) {
+            $sourceRefs[] = ['type' => 'agent_page', 'label' => 'Open the Agent page', 'url' => route('pages.agent.index')];
+        }
 
         $query = AgentQuery::create([
             'user_id' => $user->id,

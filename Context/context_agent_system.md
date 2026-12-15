@@ -324,6 +324,14 @@ immediately (no confirm step); every one is logged in `agent_actions` and its ca
   measure on dev (form or agent) emails the real estimator. Texts are off on dev (sms_enabled=0).
   Tests stub `GraphMailService` with `app()->instance`.
 
+## Knowledge Assistant points to the Agent page (2026-12-15)
+
+`RunKnowledgeChatQuery` appends `AGENT_PAGE_PROMPT` for users who can open the Agent page (admin or
+`view opportunities`): customer/job lookups, job status, creating/changing customers and opportunities and
+booking measures are sent to the "Agent page". When the answer says "Agent page", a source ref
+`{type: agent_page, url}` is added and the chat view renders it as an "→ Open the Agent page" link.
+Users without Agent access get no pointer.
+
 ## Env Vars
 
 | Var | Purpose |

@@ -77,8 +77,16 @@
                                 <template x-if="msg.sources && msg.sources.length">
                                     <div class="mt-2 pt-2 border-t border-gray-300/50 dark:border-gray-600 flex flex-wrap gap-1.5">
                                         <template x-for="src in msg.sources" :key="src.type + (src.id ?? src.label)">
-                                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-white/70 text-gray-600 dark:bg-gray-800 dark:text-gray-300">
-                                                <span x-text="src.type === 'knowledge_entry' ? '📄 ' + src.title : '🔎 ' + src.label"></span>
+                                            <span class="inline-flex">
+                                                <template x-if="src.type === 'agent_page'">
+                                                    <a :href="src.url" class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold"
+                                                       style="background:#dbeafe;color:#1e40af" x-text="'→ ' + src.label"></a>
+                                                </template>
+                                                <template x-if="src.type !== 'agent_page'">
+                                                    <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-white/70 text-gray-600 dark:bg-gray-800 dark:text-gray-300">
+                                                        <span x-text="src.type === 'knowledge_entry' ? '📄 ' + src.title : '🔎 ' + src.label"></span>
+                                                    </span>
+                                                </template>
                                             </span>
                                         </template>
                                     </div>
