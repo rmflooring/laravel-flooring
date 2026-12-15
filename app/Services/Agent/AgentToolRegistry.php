@@ -408,4 +408,82 @@ class AgentToolRegistry
             ],
         ];
     }
+
+    /**
+     * Tools for the Agent page (checkpoint 2: read-only lookups). The executing
+     * service re-checks the user's own permissions on every call.
+     */
+    public static function forCommand(): array
+    {
+        return [
+            [
+                'name' => 'find_customer',
+                'description' => 'Search customers by name, company, phone number, email, address or claim number. '
+                    . 'Returns up to 8 matches, each with its id, whether it is a parent customer or a job site '
+                    . '(job sites sit under a parent customer), contact details, address, how many opportunities '
+                    . 'it has and the 3 most recent. Use this when the user names a person or company, or gives a '
+                    . 'phone/email. To list a customer\'s jobs, follow up with list_customer_opportunities.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'query' => [
+                            'type' => 'string',
+                            'description' => 'Name, company, phone number, email, street address or claim number.',
+                        ],
+                    ],
+                    'required' => ['query'],
+                ],
+            ],
+            [
+                'name' => 'find_opportunity',
+                'description' => 'Find jobs (opportunities) by client name, job site address, insurance claim number '
+                    . 'or job number. Returns up to 15 matches ranked by match_score (0-1), each with its id, job '
+                    . 'number, status, job site, parent customer, address and project manager. Give whatever the '
+                    . 'user mentioned; at least one field is required.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'client_name' => ['type' => 'string', 'description' => 'Customer, homeowner or company name.'],
+                        'address' => ['type' => 'string', 'description' => 'Job site street address and/or city.'],
+                        'claim_number' => ['type' => 'string', 'description' => 'Insurance claim number.'],
+                        'job_no' => ['type' => 'string', 'description' => 'Job number as written on the opportunity.'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'list_customer_opportunities',
+                'description' => 'List one customer\'s jobs (opportunities), newest first, where the customer is '
+                    . 'either the parent customer or the job site. Optionally only one status. Returns the total, '
+                    . 'a count per status, and the jobs themselves. The jobs are shown to the user as cards in the '
+                    . 'same order, so list them in that order when you mention them.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'customer_id' => ['type' => 'integer', 'description' => 'The customer id (from find_customer).'],
+                        'status' => [
+                            'type' => 'string',
+                            'description' => 'Only jobs with this exact status, e.g. New, Approved, Estimate Sent, '
+                                . 'Awaiting Site Measure, In Progress, Lost, Closed.',
+                        ],
+                        'limit' => ['type' => 'integer', 'description' => 'How many to return, newest first (default 10, max 25).'],
+                    ],
+                    'required' => ['customer_id'],
+                ],
+            ],
+            [
+                'name' => 'get_opportunity',
+                'description' => 'Get the full current status of one job (opportunity) by its id: status, people, '
+                    . 'customers, latest measure, estimates, sales, work orders (installer and schedule) and pick '
+                    . 'tickets (warehouse status, pickup or delivery date, where it is staged). Use this for any '
+                    . 'question about where a job is at, once you know which opportunity it is.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'opportunity_id' => ['type' => 'integer', 'description' => 'The opportunity id.'],
+                    ],
+                    'required' => ['opportunity_id'],
+                ],
+            ],
+        ];
+    }
 }

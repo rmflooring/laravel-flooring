@@ -97,7 +97,7 @@ class FindOpportunityService
      * @return array<int, array{opportunity_id: int, job_no: ?string, customer_name: ?string,
      *     address: ?string, claim_number: ?string, created_at: ?string, score: float}>
      */
-    public function searchCandidates(?string $clientName, ?string $address, ?string $claimNumber, ?string $jobNo = null): array
+    public function searchCandidates(?string $clientName, ?string $address, ?string $claimNumber, ?string $jobNo = null, int $limit = self::MAX_CANDIDATES): array
     {
         $candidates = $this->scoreCandidates(
             $this->gatherCandidates($clientName, $address, $claimNumber, $jobNo),
@@ -114,7 +114,7 @@ class FindOpportunityService
 
         usort($candidates, fn (array $a, array $b) => $b['score'] <=> $a['score']);
 
-        return array_slice($candidates, 0, self::MAX_CANDIDATES);
+        return array_slice($candidates, 0, $limit);
     }
 
     /**

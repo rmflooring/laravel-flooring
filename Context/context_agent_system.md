@@ -182,6 +182,16 @@ Queue: `ProcessAgentTask::$timeout` is 600s and the database queue's `retry_afte
 
 Replaces the old `allowed_sender_domains` / `allowed_sender_addresses` text boxes (Richard: only our own staff may email the agent; admin picks exactly which addresses). Managed on Admin → Settings → AI Agent ("Who Can Email the Agent": add from a staff dropdown or type an address, edit, turn off, delete) via `Admin\AgentEmailSenderController`. `AgentSetting::isSenderAllowed()` now delegates to `AgentEmailSender::allows()` (active rows only, case-insensitive). The migration carried over every listed address, and expanded every allowed domain into one row per FM user with an email on that domain; the old JSON columns are left in place but no longer read. A row with no matching FM user shows "No FM account".
 
+## Agent page — read-only lookups (2026-12-15) — Command Agent checkpoint 2
+Built on the `agent` git branch (kept off `main` until the agent is ready for live).
+- **Page:** sidebar "Agent" → `pages.agent.*` (`Pages\AgentController`, view `pages/agent/index.blade.php`). Gated by `role_or_permission:admin|view opportunities`; the roles × actions matrix comes in checkpoint 4.
+- **Storage:** `agent_chats` + `agent_chat_messages` (one row per message, `cards` JSON, `context` = numbered list of records the reply showed). Separate from the Knowledge Assistant's `agent_conversations`/`agent_queries`.
+- **Engine:** `Agent\Command\AgentChatService::send()` runs synchronously through `AgentRunner` with channel `command` (`conversation_id` = agent_chat id in the usage/audit logs). History replays the last 12 messages as plain text. The records each earlier reply showed go in the **system prompt**, not the replies: when they were appended to replies, Claude started writing "[Records shown…]" into its answers.
+- **Tools** (`AgentToolRegistry::forCommand()`, executed by `Agent\Command\LookupTools`, each re-checks the user's own `view customers` / `view opportunities`): `find_customer` (name/company/phone/email/address/claim; phone matched on digits only), `list_customer_opportunities` (customer's jobs as parent or job site, per-status counts), `find_opportunity` (wraps `FindOpportunityService::searchCandidates`, now with a `$limit`, 15 here; the email agent still gets 5), `get_opportunity` (status, measure, estimates, sales with contract/invoiced totals, work orders, pick tickets).
+- **Cards:** taken from the last tool call that returned any (a search followed by a status lookup shows just the job). They're pickable ("Use this") only when there are several and they came from a search. The page renders plain text, so the prompt asks for no markdown and `cleanReply()` strips `**`/headings anyway.
+- Gotcha: `sales.revised_contract_total` is stored as `0.00` (a truthy string) until a change order revises it. Use `(float) > 0` before preferring it over `grand_total`.
+- Cost seen in testing: about 11–13¢ for a 3–4 message chat on Opus 5.5 at medium effort.
+
 ## Architecture / Flow
 
 ```

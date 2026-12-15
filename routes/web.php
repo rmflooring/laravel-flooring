@@ -922,6 +922,16 @@ Route::prefix('pages')
         Route::post('opportunities/{opportunity}/deactivate', [OpportunityController::class, 'deactivate'])
             ->name('opportunities.deactivate');
 
+        // Agent page — staff ask Claude to look things up (and later do things) in FM.
+        // Every tool re-checks the user's own permissions; this gate is just the page.
+        Route::middleware('role_or_permission:admin|view opportunities')->group(function () {
+            Route::get('agent', [\App\Http\Controllers\Pages\AgentController::class, 'index'])->name('agent.index');
+            Route::post('agent/send', [\App\Http\Controllers\Pages\AgentController::class, 'send'])->name('agent.send');
+            Route::get('agent/chats/{agentChat}', [\App\Http\Controllers\Pages\AgentController::class, 'show'])->name('agent.show');
+            Route::post('agent/chats/{agentChat}/archive', [\App\Http\Controllers\Pages\AgentController::class, 'archive'])->name('agent.archive');
+            Route::post('agent/chats/{agentChat}/unarchive', [\App\Http\Controllers\Pages\AgentController::class, 'unarchive'])->name('agent.unarchive');
+        });
+
         // Staff knowledge chat agent — open to any authenticated staff member; actual
         // scoping (which tools, which knowledge entries) happens per-call server-side.
         Route::get('knowledge-chat', [\App\Http\Controllers\Pages\KnowledgeChatController::class, 'index'])
