@@ -410,8 +410,9 @@ class AgentToolRegistry
     }
 
     /**
-     * Tools for the Agent page (checkpoint 2: read-only lookups). The executing
-     * service re-checks the user's own permissions on every call.
+     * Tools for the Agent page: lookups plus creating/updating customers and
+     * opportunities. The executing services re-check the user's own permissions on
+     * every call.
      */
     public static function forCommand(): array
     {
@@ -468,6 +469,97 @@ class AgentToolRegistry
                         'limit' => ['type' => 'integer', 'description' => 'How many to return, newest first (default 10, max 25).'],
                     ],
                     'required' => ['customer_id'],
+                ],
+            ],
+            [
+                'name' => 'create_customer',
+                'description' => 'Create a customer. Needs a name or company name AND at least one phone, mobile or '
+                    . 'email; ask the user for whatever is missing rather than inventing it. To create a job site '
+                    . '(the place the work is done, e.g. a homeowner on an insurance job), pass the parent '
+                    . 'customer\'s id as parent_customer_id. The tool first checks for existing customers with the '
+                    . 'same phone, email or a very similar name; if it finds any it creates nothing and returns them '
+                    . '(shown to the user as cards). Then ask the user whether to use one of those or create a new '
+                    . 'one, and only call again with confirmed_new=true if they say create new. Takes effect '
+                    . 'immediately; the user gets an Undo link.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'name' => ['type' => 'string', 'description' => 'Person\'s full name.'],
+                        'company_name' => ['type' => 'string', 'description' => 'Company name, if a business.'],
+                        'phone' => ['type' => 'string'],
+                        'mobile' => ['type' => 'string'],
+                        'email' => ['type' => 'string'],
+                        'address' => ['type' => 'string', 'description' => 'Street address only (no city).'],
+                        'city' => ['type' => 'string'],
+                        'province' => ['type' => 'string', 'description' => 'Defaults to BC when an address is given.'],
+                        'postal_code' => ['type' => 'string'],
+                        'customer_type' => [
+                            'type' => 'string',
+                            'enum' => ['individual', 'company', 'restoration', 'builder', 'property_manager'],
+                            'description' => 'For parent customers only. Default individual.',
+                        ],
+                        'parent_customer_id' => ['type' => 'integer', 'description' => 'Makes this a job site under that parent customer.'],
+                        'claim_number' => ['type' => 'string', 'description' => 'Insurance claim number (job sites).'],
+                        'insurance_company' => ['type' => 'string'],
+                        'adjuster' => ['type' => 'string'],
+                        'policy_number' => ['type' => 'string'],
+                        'dol' => ['type' => 'string', 'description' => 'Date of loss, for insurance jobs.'],
+                        'confirmed_new' => ['type' => 'boolean', 'description' => 'Only true after the user chose to create a new customer over the possible matches.'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'create_opportunity',
+                'description' => 'Create a job (opportunity) for an existing parent customer, optionally with a job '
+                    . 'site customer under it. Find or create the customers first. Status defaults to New, '
+                    . 'requires_measure to true, and the salesperson to Marco Bruni unless the user names someone. '
+                    . 'If the customer already has an open opportunity from the last 60 days (or the job number is '
+                    . 'already used), it creates nothing and returns those; ask the user and only call again with '
+                    . 'confirmed_new=true if they want a new one. Takes effect immediately; the user gets an Undo link.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'parent_customer_id' => ['type' => 'integer', 'description' => 'Who we bill (a parent customer, not a job site).'],
+                        'job_site_customer_id' => ['type' => 'integer', 'description' => 'Where the work is: a job site under the parent, or the parent itself for a homeowner job.'],
+                        'job_no' => ['type' => 'string', 'description' => 'The job number, if the user gave one (often the insurer\'s file number).'],
+                        'status' => ['type' => 'string', 'enum' => \App\Services\Agent\Command\WriteTools::STATUSES],
+                        'requires_measure' => ['type' => 'boolean', 'description' => 'Whether a site measure (RFM) is needed. Default true.'],
+                        'project_manager_name' => ['type' => 'string', 'description' => 'The parent customer\'s project manager, e.g. a restoration company PM.'],
+                        'sales_person_name' => ['type' => 'string', 'description' => 'Only if the user names a salesperson. Default Marco Bruni.'],
+                        'confirmed_new' => ['type' => 'boolean', 'description' => 'Only true after the user chose to create a new one over the existing matches.'],
+                    ],
+                    'required' => ['parent_customer_id'],
+                ],
+            ],
+            [
+                'name' => 'update_opportunity',
+                'description' => 'Change an existing opportunity: status (with a reason for Lost or Closed), job '
+                    . 'number, whether it needs a measure, project manager, or salesperson. Only pass the fields '
+                    . 'to change. A job with active sales can\'t be marked Lost. Takes effect immediately; the user '
+                    . 'gets an Undo link.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'opportunity_id' => ['type' => 'integer'],
+                        'status' => ['type' => 'string', 'enum' => \App\Services\Agent\Command\WriteTools::STATUSES],
+                        'status_reason' => ['type' => 'string', 'description' => 'Why it was lost or closed.'],
+                        'job_no' => ['type' => 'string'],
+                        'requires_measure' => ['type' => 'boolean'],
+                        'project_manager_name' => ['type' => 'string'],
+                        'sales_person_name' => ['type' => 'string'],
+                    ],
+                    'required' => ['opportunity_id'],
+                ],
+            ],
+            [
+                'name' => 'undo_action',
+                'description' => 'Undo something you created or changed earlier in this chat, by its action id (listed '
+                    . 'in your instructions under "Changes made in this chat"). Refused once something else depends '
+                    . 'on the record, e.g. an estimate on a new opportunity, or if someone has edited it since.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => ['action_id' => ['type' => 'integer']],
+                    'required' => ['action_id'],
                 ],
             ],
             [

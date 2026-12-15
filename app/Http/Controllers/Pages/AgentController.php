@@ -3,8 +3,11 @@
 namespace App\Http\Controllers\Pages;
 
 use App\Http\Controllers\Controller;
+use App\Models\AgentAction;
 use App\Models\AgentChat;
 use App\Models\AgentChatMessage;
+use App\Services\Agent\AgentToolValidationException;
+use App\Services\Agent\Command\AgentActionService;
 use App\Services\Agent\Command\AgentChatService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -69,6 +72,22 @@ class AgentController extends Controller
         ]);
     }
 
+    /** The Undo button on a card. */
+    public function undo(Request $request, AgentAction $agentAction, AgentActionService $actions): JsonResponse
+    {
+        abort_unless($agentAction->user_id === $request->user()->id, 403);
+
+        try {
+            $message = $actions->undo($agentAction, $request->user());
+        } catch (AgentToolValidationException $e) {
+            return response()->json(['error' => $e->getMessage()], 422);
+        }
+
+        $agentAction->chat?->touch();
+
+        return response()->json(['ok' => true, 'message' => $message]);
+    }
+
     public function archive(Request $request, AgentChat $agentChat): JsonResponse
     {
         $this->authorizeOwner($request, $agentChat);
@@ -100,19 +119,44 @@ class AgentController extends Controller
             'chats' => $chats,
             'showArchived' => $showArchived,
             'active' => $active ? $this->chatSummary($active) : null,
-            'messages' => $active
-                ? $active->messages()->get()->map(fn (AgentChatMessage $m) => $this->messagePayload($m))
-                : collect(),
+            'messages' => $active ? $this->messagesPayload($active) : collect(),
         ]);
     }
 
-    private function messagePayload(AgentChatMessage $m): array
+    private function messagesPayload(AgentChat $chat)
     {
+        $messages = $chat->messages()->get();
+        $actions = AgentAction::where('agent_chat_id', $chat->id)->get()->keyBy('id');
+
+        return $messages->map(fn (AgentChatMessage $m) => $this->messagePayload($m, $actions));
+    }
+
+    /**
+     * Cards carry the action they came from; its Undo state is looked up fresh, since a
+     * record can be undone, or start being used elsewhere, after the reply was saved.
+     */
+    private function messagePayload(AgentChatMessage $m, $actions = null): array
+    {
+        $service = app(AgentActionService::class);
+        $actions ??= AgentAction::whereIn('id', collect($m->cards ?? [])->pluck('action.id')->filter())->get()->keyBy('id');
+
+        $cards = collect($m->cards ?? [])->map(function (array $card) use ($actions, $service) {
+            if (! empty($card['action']['id']) && ($action = $actions->get($card['action']['id']))) {
+                $blocked = $service->blockedReason($action);
+                $card['action']['undone'] = (bool) $action->undone_at;
+                $card['action']['can_undo'] = $blocked === null;
+                $card['action']['blocked'] = $action->undone_at ? null : $blocked;
+                $card['action']['undo_url'] = route('pages.agent.actions.undo', $action);
+            }
+
+            return $card;
+        })->all();
+
         return [
             'id' => $m->id,
             'role' => $m->role,
             'text' => $m->content,
-            'cards' => $m->cards ?? [],
+            'cards' => $cards,
             'is_error' => $m->is_error,
         ];
     }

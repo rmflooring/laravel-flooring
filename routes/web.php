@@ -930,6 +930,7 @@ Route::prefix('pages')
             Route::get('agent/chats/{agentChat}', [\App\Http\Controllers\Pages\AgentController::class, 'show'])->name('agent.show');
             Route::post('agent/chats/{agentChat}/archive', [\App\Http\Controllers\Pages\AgentController::class, 'archive'])->name('agent.archive');
             Route::post('agent/chats/{agentChat}/unarchive', [\App\Http\Controllers\Pages\AgentController::class, 'unarchive'])->name('agent.unarchive');
+            Route::post('agent/actions/{agentAction}/undo', [\App\Http\Controllers\Pages\AgentController::class, 'undo'])->name('agent.actions.undo');
         });
 
         // Staff knowledge chat agent — open to any authenticated staff member; actual

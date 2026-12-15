@@ -280,7 +280,7 @@ class LookupTools
         ];
     }
 
-    private function customerCard(User $user, Customer $c): array
+    public function customerCard(?User $user, Customer $c): array
     {
         return [
             'type' => 'customer',
@@ -293,13 +293,13 @@ class LookupTools
                 implode(' · ', array_filter([$c->phone ?: $c->mobile, $c->email])) ?: null,
                 $this->address($c),
             ])),
-            'url' => $this->allowed($user, 'view customers') ? route('admin.customers.show', $c) : null,
+            'url' => ! $user || $this->allowed($user, 'view customers') ? route('admin.customers.show', $c) : null,
         ];
     }
 
     // ── Opportunities ────────────────────────────────────────────────────────
 
-    private function opportunityPayload(Opportunity $o): array
+    public function opportunityPayload(Opportunity $o): array
     {
         $site = $o->jobSiteCustomer;
         $parent = $o->parentCustomer;
@@ -317,7 +317,7 @@ class LookupTools
         ];
     }
 
-    private function opportunityCard(Opportunity $o, ?array $detail = null): array
+    public function opportunityCard(Opportunity $o, ?array $detail = null): array
     {
         $parentName = $o->parentCustomer ? ($o->parentCustomer->company_name ?: $o->parentCustomer->name) : null;
         $title = $o->jobSiteOrParentName() ?: "Opportunity #{$o->id}";

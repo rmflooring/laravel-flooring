@@ -269,6 +269,38 @@ Built under `/admin/settings/agent` (same `admin`-middleware-only convention as 
 
 ---
 
+## Agent page — create/update with Undo (2026-12-15) — Command Agent checkpoint 3
+
+The Agent page can now create customers and opportunities and update opportunities. Changes take effect
+immediately (no confirm step); every one is logged in `agent_actions` and its card carries an Undo button.
+
+- Tools (`app/Services/Agent/Command/WriteTools.php`): `create_customer`, `create_opportunity`,
+  `update_opportunity`, plus `undo_action` (undo by chat; only actions from the same chat).
+  Permissions re-checked per call: `create customers`, `create opportunities`, `edit opportunities` (or admin).
+- Rules agreed with Richard:
+  - customer needs a name/company + at least one phone, mobile or email;
+  - duplicate check first (same phone digits, same email, ≥85% similar name). If anything matches, nothing is
+    created; the matches come back as cards and the agent must ask "use this one or create new?". Only
+    `confirmed_new=true` skips it. Opportunities do the same for an open opportunity on the same parent/job site
+    in the last 60 days, or the same job number;
+  - salesperson defaults to Marco Bruni (looked up by name, falls back to employee id 2);
+  - status New, requires_rfm true by default; PMs resolved by name among the parent customer's project_managers.
+  - Lost is refused while the job has non-cancelled sales (same as the edit form); status_reason cleared unless
+    Lost/Closed; folder renamed when job_no changes.
+- Undo (`AgentActionService`), only by the user who made the change:
+  - created opportunity: only while no row in rfms, estimates, sales, purchase_orders, opportunity_documents,
+    opportunity_notes, opportunity_shares, showroom_visits, sms_conversations, flooring_sign_offs,
+    review_requests, incoming_leads points at it (agent_tasks are detached, not blocking);
+  - created customer: only while nothing points at it (job sites under it, opportunities, rfms, sales,
+    contacts, credits, payments, PMs, returns, sample checkouts, visits, texts);
+  - update: only while every changed field still holds the agent's value (a human edit since blocks it).
+  - Card Undo state is computed fresh on page load (`AgentController::messagePayload`), so a card shows
+    "Can't undo now" once the record gets used.
+- Cards: anything created/changed in a turn replaces the lookup cards for that reply. A held (duplicate) write
+  shows the matches as normal cards. The system prompt lists "Changes made in this chat" with action ids.
+- Gotcha: `customers.customer_type` is NOT NULL; job sites get `individual` (like most existing job sites).
+- Cost seen in testing: ~$0.06 per turn (5-turn create/update/undo conversation ≈ $0.30).
+
 ## Env Vars
 
 | Var | Purpose |

@@ -2,6 +2,7 @@
 
 namespace App\Services\Agent\Command;
 
+use App\Models\AgentAction;
 use App\Models\AgentChat;
 use App\Models\AgentChatMessage;
 use App\Models\User;
@@ -28,6 +29,8 @@ class AgentChatService
     public function __construct(
         private AgentRunner $runner,
         private LookupTools $lookups,
+        private WriteTools $writes,
+        private AgentActionService $actions,
     ) {}
 
     public function send(User $user, AgentChat $chat, string $text): AgentChatMessage
@@ -36,10 +39,13 @@ class AgentChatService
 
         AgentChatMessage::create(['agent_chat_id' => $chat->id, 'role' => 'user', 'content' => $text]);
 
-        // The cards shown are those from the last tool call that returned any: a search
-        // followed by a status lookup shows the job looked up, not the search results.
+        // Which cards to show under the reply:
+        //   - anything created or changed this turn (with Undo), if there was any;
+        //   - otherwise the cards from the last tool call that returned some, so a search
+        //     followed by a status lookup shows the job looked up, not the search results.
         $cards = [];
         $cardsFromDetail = false;
+        $actionCards = [];
 
         // A reply that failed earlier leaves two user turns in a row; the API needs them merged
         $messages = $history;
@@ -53,10 +59,13 @@ class AgentChatService
             $messages,
             AgentToolRegistry::forCommand(),
             $this->systemPrompt($user, $chat),
-            function (array $toolUse) use ($user, &$cards, &$cardsFromDetail): array {
-                [$out, $isDetail] = $this->dispatch($user, $toolUse);
-                if ($out['cards']) {
+            function (array $toolUse) use ($user, $chat, &$cards, &$cardsFromDetail, &$actionCards): array {
+                [$out, $kind] = $this->dispatch($user, $chat, $toolUse);
+                if ($kind === 'action') {
+                    $actionCards = [...$actionCards, ...$out['cards']];
+                } elseif ($out['cards']) {
                     // Several status lookups in one turn (comparing jobs) all stay
+                    $isDetail = $kind === 'detail';
                     $cards = $isDetail && $cardsFromDetail ? [...$cards, ...$out['cards']] : $out['cards'];
                     $cardsFromDetail = $isDetail;
                 }
@@ -78,6 +87,11 @@ class AgentChatService
             default => [$this->cleanReply($run['text']), false],
         };
 
+        if ($actionCards) {
+            // Latest card per record wins (e.g. created, then updated in the same turn)
+            $cards = collect($actionCards)->reverse()->unique(fn ($c) => $c['type'] . $c['id'])->reverse()->values()->all();
+            $cardsFromDetail = true;
+        }
         $cards = array_slice(collect($cards)->unique(fn ($c) => $c['type'] . $c['id'])->values()->all(), 0, self::MAX_CARDS);
         foreach ($cards as &$card) {
             $card['pickable'] = ! $cardsFromDetail && count($cards) > 1;
@@ -99,32 +113,73 @@ class AgentChatService
     }
 
     /**
-     * @return array{0: array{result: array, cards: array, summary: string, is_error?: bool}, 1: bool}
-     *         [tool output, whether it's a single-record detail lookup]
+     * @return array{0: array{result: array, cards: array, summary: string, is_error?: bool}, 1: string}
+     *         [tool output, kind: find | detail | action]
      */
-    private function dispatch(User $user, array $toolUse): array
+    private function dispatch(User $user, AgentChat $chat, array $toolUse): array
     {
         $input = $toolUse['input'] ?? [];
 
         try {
             return match ($toolUse['name']) {
-                'find_customer' => [$this->lookups->findCustomer($user, (string) ($input['query'] ?? '')), false],
-                'find_opportunity' => [$this->lookups->findOpportunity($user, $input), false],
+                'find_customer' => [$this->lookups->findCustomer($user, (string) ($input['query'] ?? '')), 'find'],
+                'find_opportunity' => [$this->lookups->findOpportunity($user, $input), 'find'],
                 'list_customer_opportunities' => [$this->lookups->listCustomerOpportunities(
                     $user,
                     (int) ($input['customer_id'] ?? 0),
                     isset($input['status']) ? (string) $input['status'] : null,
                     (int) ($input['limit'] ?? 10),
-                ), false],
-                'get_opportunity' => [$this->lookups->getOpportunity($user, (int) ($input['opportunity_id'] ?? 0)), true],
+                ), 'find'],
+                'get_opportunity' => [$this->lookups->getOpportunity($user, (int) ($input['opportunity_id'] ?? 0)), 'detail'],
+                'create_customer' => $this->writeResult($this->writes->createCustomer($user, $chat, $input)),
+                'create_opportunity' => $this->writeResult($this->writes->createOpportunity($user, $chat, $input)),
+                'update_opportunity' => $this->writeResult($this->writes->updateOpportunity($user, $chat, $input)),
+                'undo_action' => [$this->undoFromChat($user, $chat, (int) ($input['action_id'] ?? 0)), 'find'],
                 default => [[
                     'result' => ['error' => "Unknown tool \"{$toolUse['name']}\"."],
                     'cards' => [], 'summary' => 'unknown tool', 'is_error' => true,
-                ], false],
+                ], 'find'],
             };
         } catch (AgentToolValidationException $e) {
-            return [['result' => ['error' => $e->getMessage()], 'cards' => [], 'summary' => $e->getMessage(), 'is_error' => true], false];
+            return [['result' => ['error' => $e->getMessage()], 'cards' => [], 'summary' => $e->getMessage(), 'is_error' => true], 'find'];
         }
+    }
+
+    /** A write that was held for a duplicate check returns choices, not a change. */
+    private function writeResult(array $out): array
+    {
+        $changed = ($out['result']['created'] ?? false) || ($out['result']['updated'] ?? false);
+
+        return [$out, $changed ? 'action' : 'find'];
+    }
+
+    private function undoFromChat(User $user, AgentChat $chat, int $actionId): array
+    {
+        $action = AgentAction::where('agent_chat_id', $chat->id)->find($actionId);
+        if (! $action) {
+            throw new AgentToolValidationException("There's no action #{$actionId} in this chat.");
+        }
+
+        $message = $this->actions->undo($action, $user);
+
+        return [
+            'result' => ['undone' => true, 'action_id' => $action->id, 'message' => $message],
+            'cards' => [],
+            'summary' => "undo_action(#{$action->id} {$action->action} {$action->subject_type} #{$action->subject_id}): {$message}",
+        ];
+    }
+
+    /** What the agent has created or changed in this chat, for the system prompt. */
+    private function changesMade(AgentChat $chat): string
+    {
+        $actions = AgentAction::where('agent_chat_id', $chat->id)->latest('id')->limit(20)->get()->reverse();
+        if ($actions->isEmpty()) {
+            return 'None yet.';
+        }
+
+        return $actions->map(fn (AgentAction $a) => "- action #{$a->id}: {$a->label()} #{$a->subject_id}"
+            . ($a->action === 'update_opportunity' ? ' (' . collect($a->after)->map(fn ($v, $k) => "{$k}={$v}")->implode(', ') . ')' : '')
+            . ($a->undone_at ? ' — UNDONE' : ''))->implode("\n");
     }
 
     private function historyMessages(AgentChat $chat): array
@@ -203,26 +258,47 @@ class AgentChatService
     {
         $today = now()->format('l, F j, Y');
         $recordsShown = $this->recordsShown($chat);
+        $changesMade = $this->changesMade($chat);
 
         return <<<TEXT
             You are the Floor Manager agent for RM Flooring, a flooring company. Staff talk to you
             in the Agent section of Floor Manager, their job management system. You are talking with
             {$user->name}. Today is {$today}.
 
-            What you can do right now: look things up. Find customers (find_customer), list a
-            customer's jobs (list_customer_opportunities), find jobs by name, address, claim or job
-            number (find_opportunity), and give the full status of a job (get_opportunity): its measure,
-            estimates, sales, work orders and warehouse pick tickets. You cannot create or change
-            anything yet. If someone asks you to create or change something, say that's coming soon
-            and offer to look up what they need instead.
+            What you can do:
+            - Look things up: find customers (find_customer), list a customer's jobs
+              (list_customer_opportunities), find jobs by name, address, claim or job number
+              (find_opportunity), and give the full status of a job (get_opportunity): its measure,
+              estimates, sales, work orders and warehouse pick tickets.
+            - Create customers (create_customer) and jobs (create_opportunity), and change a job's
+              status, job number, measure flag, project manager or salesperson (update_opportunity).
+              These happen straight away; the user gets an Undo link on the card, and you can undo
+              with undo_action if they ask.
+            You can't create estimates, sales, work orders or anything else yet. If asked, say that's
+            coming later.
 
             In Floor Manager a job is called an opportunity. It has a parent customer (who we bill,
             e.g. an insurance restoration company or a homeowner) and a job site customer (where the
             work is, with the address and claim number). Work moves through: opportunity, measure
             (RFM), estimate, sale, work orders for installers, and pick tickets for the warehouse.
 
+            Creating a new job, step by step:
+            1. Work out who we bill (the parent customer) and where the work is (the job site). For an
+               insurance or restoration job the parent is the restoration company and the job site is
+               the homeowner/property under it. For a private homeowner, the homeowner is both, so
+               use the same customer for parent and job site.
+            2. Find each customer first. If one doesn't exist, create it. A new customer needs a name
+               plus at least one phone or email; ask for what's missing, never make it up.
+            3. If create_customer or create_opportunity comes back with possible matches instead of
+               creating, stop and ask the user whether to use one of those or create a new one.
+            4. Create the opportunity. Then say in a sentence what you created and what's still
+               missing (e.g. no job number or PM yet). Don't ask a string of questions first: create
+               with what you have and mention what's missing.
+
             How to work:
-            - Search before you answer. Never guess an id, job number or status.
+            - Search before you answer or create. Never guess an id, job number or status.
+            - Only create or change what the user asked for. Don't change a status or field they
+              didn't mention.
             - If a search returns several plausible matches, don't pick one yourself. Say briefly how
               many you found and ask which one they mean; the matches are shown as cards under your
               reply with a "Use this" button, so you don't need to list every detail.
@@ -238,6 +314,9 @@ class AgentChatService
 
             Records shown with your earlier replies in this chat (cards, in order):
             {$recordsShown}
+
+            Changes made in this chat:
+            {$changesMade}
             TEXT;
     }
 }

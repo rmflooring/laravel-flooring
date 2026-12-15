@@ -5,8 +5,8 @@
             <div>
                 <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Agent</h1>
                 <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                    Ask about a customer or job in plain words. For now the agent can look things up;
-                    creating and updating customers and opportunities is coming next.
+                    Ask about a customer or job in plain words, or ask it to create a customer or opportunity
+                    or update a job's status. Changes happen straight away and each one has an Undo button.
                 </p>
             </div>
 
@@ -88,7 +88,13 @@
                                     <template x-if="msg.cards && msg.cards.length">
                                         <div class="grid gap-2 sm:grid-cols-2">
                                             <template x-for="card in msg.cards" :key="card.type + card.id">
-                                                <div class="rounded-lg border border-gray-200 bg-white p-3 text-sm shadow-sm dark:border-gray-600 dark:bg-gray-800">
+                                                <div class="rounded-lg border bg-white p-3 text-sm shadow-sm dark:bg-gray-800"
+                                                     :style="card.action ? (card.action.undone ? 'border-color:#d1d5db;opacity:.6' : 'border-color:#86efac') : 'border-color:#e5e7eb'">
+                                                    <template x-if="card.action">
+                                                        <p class="mb-1 text-[11px] font-semibold uppercase tracking-wide"
+                                                           :style="card.action.undone ? 'color:#6b7280' : 'color:#15803d'"
+                                                           x-text="card.action.undone ? card.action.label + ' — undone' : card.action.label"></p>
+                                                    </template>
                                                     <div class="flex items-start justify-between gap-2">
                                                         <p class="font-semibold text-gray-900 dark:text-white" x-text="card.title"></p>
                                                         <span class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium"
@@ -101,6 +107,13 @@
                                                     <div class="mt-2 flex items-center gap-3">
                                                         <template x-if="card.url">
                                                             <a :href="card.url" target="_blank" class="text-xs font-medium text-blue-700 hover:underline dark:text-blue-400">Open ↗</a>
+                                                        </template>
+                                                        <template x-if="card.action && !card.action.undone && card.action.can_undo">
+                                                            <button type="button" @click="undo(card)" :disabled="card.undoing"
+                                                                class="text-xs font-medium rounded-md px-2 py-1 border border-gray-300 text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700 disabled:opacity-50">Undo</button>
+                                                        </template>
+                                                        <template x-if="card.action && !card.action.undone && !card.action.can_undo && card.action.blocked">
+                                                            <span class="text-[11px] text-gray-400" :title="card.action.blocked">Can't undo now</span>
                                                         </template>
                                                         <template x-if="card.pickable && msg.id === lastAgentId">
                                                             <button type="button" @click="useCard(card)" :disabled="loading"
@@ -153,9 +166,10 @@
                 localIdSeq: 0,
                 examples: [
                     'Where is the job at 123 Main St at?',
-                    'Find the customer with phone 604-555-1234',
                     'What jobs do we have for First Onsite?',
-                    'Is the material for job 26-0012 staged yet?',
+                    'New First Onsite job for Jane Smith, 604-555-1234, 12 Oak St Surrey, claim 00123456',
+                    'New customer Bob Lee, bob@example.com, wants a quote for his kitchen',
+                    'Mark job 00738382 as lost, customer went with another company',
                 ],
 
                 get lastAgentId() {
@@ -177,6 +191,30 @@
                 init() {
                     (initialMessages || []).forEach((m) => this.pushMessage(m));
                     this.$nextTick(() => this.scrollDown());
+                },
+
+                async undo(card) {
+                    if (!card.action || card.undoing) return;
+                    if (!confirm(card.action.label + ': undo this?')) return;
+                    card.undoing = true;
+                    try {
+                        const res = await fetch(card.action.undo_url, {
+                            method: 'POST',
+                            headers: {
+                                'Accept': 'application/json',
+                                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content'),
+                            },
+                        });
+                        const data = await res.json();
+                        if (res.ok) {
+                            card.action.undone = true;
+                        } else {
+                            alert(data.error || 'Could not undo that.');
+                        }
+                    } catch (e) {
+                        alert('Could not undo that — please try again.');
+                    }
+                    card.undoing = false;
                 },
 
                 useCard(card) {
