@@ -178,6 +178,10 @@ Every Claude request is logged to `agent_api_calls` (channel, user, task/convers
 
 Queue: `ProcessAgentTask::$timeout` is 600s and the database queue's `retry_after` default was raised 90 → 660s. It must stay above the longest job timeout, or a slow job is picked up a second time and its actions run twice.
 
+## Who can email the agent — `agent_email_senders` (2026-12-15)
+
+Replaces the old `allowed_sender_domains` / `allowed_sender_addresses` text boxes (Richard: only our own staff may email the agent; admin picks exactly which addresses). Managed on Admin → Settings → AI Agent ("Who Can Email the Agent": add from a staff dropdown or type an address, edit, turn off, delete) via `Admin\AgentEmailSenderController`. `AgentSetting::isSenderAllowed()` now delegates to `AgentEmailSender::allows()` (active rows only, case-insensitive). The migration carried over every listed address, and expanded every allowed domain into one row per FM user with an email on that domain; the old JSON columns are left in place but no longer read. A row with no matching FM user shows "No FM account".
+
 ## Architecture / Flow
 
 ```
