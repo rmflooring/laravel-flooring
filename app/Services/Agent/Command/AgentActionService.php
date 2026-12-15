@@ -6,8 +6,10 @@ use App\Models\AgentAction;
 use App\Models\AgentChat;
 use App\Models\Customer;
 use App\Models\Opportunity;
+use App\Models\Rfm;
 use App\Models\User;
 use App\Services\Agent\AgentToolValidationException;
+use App\Services\RfmBookingService;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -20,6 +22,9 @@ use Illuminate\Support\Facades\DB;
  *     measures, sales, payments, contacts...);
  *   - an update only while the fields it changed still hold the agent's values, so a
  *     later edit by a person is never silently overwritten.
+ *   - a booked measure (RFM) only while nobody has edited it and it isn't done; the job's
+ *     requires-measure flag and status go back too if the booking was what changed them;
+ *   - a measure change: the old values go back and the same people are notified again.
  * Only the person whose chat did it can undo it.
  */
 class AgentActionService
@@ -109,10 +114,20 @@ class AgentActionService
                 if (! $opp) {
                     return 'That opportunity no longer exists.';
                 }
-                foreach ($action->after ?? [] as $field => $value) {
-                    if ((string) $opp->getRawOriginal($field) !== (string) $value) {
-                        return 'Someone has changed that opportunity since, so undoing could overwrite their edit.';
-                    }
+
+                return $this->editedSince($opp, $action->after) ? 'Someone has changed that opportunity since, so undoing could overwrite their edit.' : null;
+
+            case 'create_rfm':
+            case 'update_rfm':
+                $rfm = Rfm::find($action->subject_id);
+                if (! $rfm) {
+                    return 'That measure no longer exists.';
+                }
+                if ($this->editedSince($rfm, $action->after)) {
+                    return 'Someone has changed that measure since, so undoing could overwrite their edit.';
+                }
+                if ($action->action === 'create_rfm' && $rfm->status === 'completed') {
+                    return 'The measure has been done.';
                 }
 
                 return null;
@@ -131,28 +146,99 @@ class AgentActionService
             throw new AgentToolValidationException("Can't undo: {$reason}");
         }
 
-        DB::transaction(function () use ($action, $user) {
-            match ($action->action) {
+        $message = DB::transaction(function () use ($action, $user) {
+            $message = match ($action->action) {
                 'create_opportunity' => $this->deleteOpportunity($action->subject_id),
-                'create_customer' => Customer::whereKey($action->subject_id)->delete(),
-                'update_opportunity' => Opportunity::findOrFail($action->subject_id)->update($action->before ?? []),
+                'create_customer' => $this->deleteCustomer($action->subject_id),
+                'update_opportunity' => $this->revertOpportunity($action),
+                'create_rfm' => $this->undoCreateRfm($action),
+                'update_rfm' => $this->undoUpdateRfm($action),
             };
 
             $action->update(['undone_at' => now(), 'undone_by' => $user->id]);
+
+            return $message;
         });
 
-        return match ($action->action) {
-            'create_opportunity' => 'Opportunity deleted.',
-            'create_customer' => 'Customer deleted.',
-            'update_opportunity' => 'Changes reverted.',
-        };
+        return $message;
     }
 
-    private function deleteOpportunity(int $id): void
+    /** Whether any field the agent set no longer holds the agent's value. */
+    private function editedSince($model, ?array $after): bool
+    {
+        foreach ($after ?? [] as $field => $value) {
+            if (str_starts_with($field, '_')) {
+                continue;
+            }
+            if ((string) $model->getRawOriginal($field) !== (string) $value) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function undoCreateRfm(AgentAction $action): string
+    {
+        $rfm = Rfm::findOrFail($action->subject_id);
+        $opp = $rfm->opportunity;
+
+        app(RfmBookingService::class)->forceDelete($rfm);
+
+        // Put the job back as it was, unless someone has moved it on since
+        $setByBooking = $action->after['_meta']['opportunity'] ?? null;
+        $before = $action->before['opportunity'] ?? null;
+        if ($opp && $before && $setByBooking
+            && (string) $opp->getRawOriginal('requires_rfm') === (string) $setByBooking['requires_rfm']
+            && $opp->status === $setByBooking['status']
+            && ! $opp->rfms()->whereIn('status', ['pending', 'confirmed'])->exists()) {
+            $opp->update($before);
+        }
+
+        $notified = $action->after['_meta']['notified'] ?? [];
+
+        return 'Measure deleted.' . ($notified ? ' The booking notice already went out, so let the estimator know it\'s off.' : '');
+    }
+
+    private function undoUpdateRfm(AgentAction $action): string
+    {
+        $rfm = Rfm::with('opportunity')->findOrFail($action->subject_id);
+        $before = collect($action->before ?? [])->except('status')->all();
+        $before['flooring_type'] = json_decode($before['flooring_type'] ?? '[]', true) ?: [];
+
+        // Whoever heard about the change hears about it being put back
+        $notified = array_fill_keys($action->after['_meta']['notified'] ?? [], true);
+        $service = app(RfmBookingService::class);
+        $service->update($rfm, $before, $notified);
+
+        if (($action->before['status'] ?? null) && $action->before['status'] !== $rfm->status) {
+            $service->setStatus($rfm, $action->before['status']);
+        }
+
+        return 'Measure changes reverted.' . ($notified ? ' The same people were notified of the change back.' : '');
+    }
+
+    private function deleteCustomer(int $id): string
+    {
+        Customer::whereKey($id)->delete();
+
+        return 'Customer deleted.';
+    }
+
+    private function revertOpportunity(AgentAction $action): string
+    {
+        Opportunity::findOrFail($action->subject_id)->update($action->before ?? []);
+
+        return 'Changes reverted.';
+    }
+
+    private function deleteOpportunity(int $id): string
     {
         // Email-agent tasks can point at an opportunity; detach rather than block.
         DB::table('agent_tasks')->where('opportunity_id', $id)->update(['opportunity_id' => null]);
         Opportunity::whereKey($id)->delete();
+
+        return 'Opportunity deleted.';
     }
 
     private function usedBy(array $references, int $id, string $what): ?string

@@ -35,6 +35,8 @@ class AgentAction extends Model
             'create_customer' => 'Created customer',
             'create_opportunity' => 'Created opportunity',
             'update_opportunity' => 'Updated opportunity',
+            'create_rfm' => 'Booked measure',
+            'update_rfm' => 'Changed measure',
             default => $this->action,
         };
     }

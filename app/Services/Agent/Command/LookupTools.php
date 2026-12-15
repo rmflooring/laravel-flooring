@@ -5,6 +5,7 @@ namespace App\Services\Agent\Command;
 use App\Models\Customer;
 use App\Models\Opportunity;
 use App\Models\PickTicket;
+use App\Models\Rfm;
 use App\Models\User;
 use App\Services\Agent\AgentToolValidationException;
 use App\Services\Agent\FindOpportunityService;
@@ -143,7 +144,7 @@ class LookupTools
 
         $opp = Opportunity::with([
             'parentCustomer', 'jobSiteCustomer', 'projectManager',
-            'rfms', 'estimates', 'sales.workOrders.installer',
+            'rfms.estimator', 'rfms.installer', 'estimates', 'sales.workOrders.installer',
         ])->find($opportunityId);
 
         if (! $opp) {
@@ -163,10 +164,13 @@ class LookupTools
             'requires_measure' => (bool) $opp->requires_rfm,
             'status_reason' => $opp->status_reason,
             'latest_measure' => $rfm ? [
+                'rfm_id' => $rfm->id,
                 'status' => $rfm->status,
                 'scheduled_at' => $rfm->scheduled_at?->format('D M j, Y g:i A'),
                 'flooring_type' => $rfm->flooring_type,
             ] : null,
+            // Every measure (RFM) with its id, so one can be changed with update_rfm
+            'measures' => $opp->rfms->sortByDesc('scheduled_at')->map(fn ($r) => $this->rfmPayload($r))->values()->all(),
             'estimates' => $opp->estimates->sortBy('id')->map(fn ($e) => [
                 'estimate_number' => $e->estimate_number,
                 'status' => $e->status,
@@ -350,6 +354,41 @@ class LookupTools
             'badge' => $o->status ?: 'Opportunity',
             'lines' => array_values(array_filter($lines)),
             'url' => route('pages.opportunities.show', $o),
+        ];
+    }
+
+    public function rfmPayload(Rfm $r): array
+    {
+        return [
+            'rfm_id' => $r->id,
+            'status' => $r->status,
+            'scheduled_at' => $r->scheduled_at?->format('D M j, Y g:i A'),
+            'estimator' => $r->estimator ? trim($r->estimator->first_name . ' ' . $r->estimator->last_name) : null,
+            'installer' => $r->installer?->company_name,
+            'flooring_type' => (array) $r->flooring_type,
+            'site_address' => implode(', ', array_filter([$r->site_address, $r->site_address2, $r->site_city, $r->site_province, $r->site_postal_code])) ?: null,
+            'special_instructions' => $r->special_instructions,
+        ];
+    }
+
+    public function rfmCard(Rfm $r): array
+    {
+        $r->loadMissing(['estimator', 'installer', 'opportunity.parentCustomer', 'opportunity.jobSiteCustomer']);
+        $opp = $r->opportunity;
+
+        return [
+            'type' => 'rfm',
+            'id' => $r->id,
+            'title' => 'Measure: ' . ($opp?->jobSiteOrParentName() ?: "RFM #{$r->id}") . ($opp?->job_no ? " · Job {$opp->job_no}" : ''),
+            'badge' => ucfirst($r->status),
+            'lines' => array_values(array_filter([
+                $r->scheduled_at?->format('D M j, Y g:i A'),
+                $r->estimator ? 'Estimator: ' . trim($r->estimator->first_name . ' ' . $r->estimator->last_name) : null,
+                $r->installer ? 'Installer: ' . $r->installer->company_name : null,
+                implode(', ', (array) $r->flooring_type) ?: null,
+                implode(', ', array_filter([$r->site_address, $r->site_city])) ?: null,
+            ])),
+            'url' => route('pages.opportunities.rfms.show', [$r->opportunity_id, $r->id]),
         ];
     }
 

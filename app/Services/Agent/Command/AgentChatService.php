@@ -134,6 +134,8 @@ class AgentChatService
                 'create_customer' => $this->writeResult($this->writes->createCustomer($user, $chat, $input)),
                 'create_opportunity' => $this->writeResult($this->writes->createOpportunity($user, $chat, $input)),
                 'update_opportunity' => $this->writeResult($this->writes->updateOpportunity($user, $chat, $input)),
+                'create_rfm' => $this->writeResult($this->writes->createRfm($user, $chat, $input)),
+                'update_rfm' => $this->writeResult($this->writes->updateRfm($user, $chat, $input)),
                 'undo_action' => [$this->undoFromChat($user, $chat, (int) ($input['action_id'] ?? 0)), 'find'],
                 default => [[
                     'result' => ['error' => "Unknown tool \"{$toolUse['name']}\"."],
@@ -256,7 +258,7 @@ class AgentChatService
 
     private function systemPrompt(User $user, AgentChat $chat): string
     {
-        $today = now()->format('l, F j, Y');
+        $today = now()->format('l, F j, Y, g:i A') . ' (Pacific time)';
         $recordsShown = $this->recordsShown($chat);
         $changesMade = $this->changesMade($chat);
 
@@ -274,6 +276,11 @@ class AgentChatService
               status, job number, measure flag, project manager or salesperson (update_opportunity).
               These happen straight away; the user gets an Undo link on the card, and you can undo
               with undo_action if they ask.
+            - Book a site measure (create_rfm) and change one: reschedule, change the estimator,
+              installer, what's being measured, address or notes, or mark it confirmed, completed or
+              cancelled (update_rfm). Booking puts it in the RFM calendar and notifies the estimator
+              (and installer) the same way the RFM form does; the project manager and the customer are
+              only notified when the user asks. get_opportunity lists a job's measures with their ids.
             You can't create estimates, sales, work orders or anything else yet. If asked, say that's
             coming later.
 
@@ -294,6 +301,14 @@ class AgentChatService
             4. Create the opportunity. Then say in a sentence what you created and what's still
                missing (e.g. no job number or PM yet). Don't ask a string of questions first: create
                with what you have and mention what's missing.
+
+            Booking a measure: you need the job, the day AND time, and what's being measured. If the user
+            gave a day but no time, or didn't say what's being measured, ask. The estimator defaults to
+            Marco Bruni. Turn "tomorrow at 10" or "Thursday 2pm" into a real date using today's date
+            above; if a weekday is ambiguous, pick the next one and say the date in your reply. After
+            booking, say the date, the estimator and who was notified (the tool's "notified" list is
+            what actually went out; if "not_sent" lists something the user asked for, say so plainly),
+            and pass on any heads_up.
 
             How to work:
             - Search before you answer or create. Never guess an id, job number or status.

@@ -5,8 +5,8 @@
             <div>
                 <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Agent</h1>
                 <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                    Ask about a customer or job in plain words, or ask it to create a customer or opportunity
-                    or update a job's status. Changes happen straight away and each one has an Undo button.
+                    Ask about a customer or job in plain words, ask it to create a customer or opportunity,
+                    update a job, or book and change measures (RFMs). Changes happen straight away and each one has an Undo button.
                 </p>
             </div>
 
@@ -98,7 +98,7 @@
                                                     <div class="flex items-start justify-between gap-2">
                                                         <p class="font-semibold text-gray-900 dark:text-white" x-text="card.title"></p>
                                                         <span class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium"
-                                                              :style="card.type === 'opportunity' ? 'background:#dbeafe;color:#1e40af' : 'background:#f3f4f6;color:#374151'"
+                                                              :style="card.type === 'opportunity' ? 'background:#dbeafe;color:#1e40af' : (card.type === 'rfm' ? 'background:#fef3c7;color:#92400e' : 'background:#f3f4f6;color:#374151')"
                                                               x-text="card.badge"></span>
                                                     </div>
                                                     <template x-for="(line, i) in card.lines" :key="i">
@@ -170,6 +170,7 @@
                     'New First Onsite job for Jane Smith, 604-555-1234, 12 Oak St Surrey, claim 00123456',
                     'New customer Bob Lee, bob@example.com, wants a quote for his kitchen',
                     'Mark job 00738382 as lost, customer went with another company',
+                    'Book a measure for job 00738382 Thursday at 10am, carpet and LVP',
                 ],
 
                 get lastAgentId() {

@@ -5,11 +5,14 @@ namespace App\Services\Agent\Command;
 use App\Models\AgentChat;
 use App\Models\Customer;
 use App\Models\Employee;
+use App\Models\Installer;
 use App\Models\Opportunity;
 use App\Models\ProjectManager;
+use App\Models\Rfm;
 use App\Models\User;
 use App\Services\Agent\AgentToolValidationException;
 use App\Services\OpportunityFolderService;
+use App\Services\RfmBookingService;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 
@@ -34,6 +37,7 @@ class WriteTools
     public function __construct(
         private AgentActionService $actions,
         private LookupTools $lookups,
+        private RfmBookingService $rfms,
     ) {}
 
     // ── create_customer ──────────────────────────────────────────────────────
@@ -369,6 +373,378 @@ class WriteTools
         ];
     }
 
+    // ── create_rfm ───────────────────────────────────────────────────────────
+
+    /**
+     * Books a measure (RFM) the same way the RFM form does: calendar event, opportunity
+     * moved to Awaiting Site Measure, notices. Who gets notified (agreed default):
+     * the estimator and any installer by email + text, as the form does; the PM and
+     * the customer only when the user asks.
+     */
+    public function createRfm(User $user, AgentChat $chat, array $in): array
+    {
+        if (! $this->allowed($user, 'create rfms')) {
+            return $this->denied('book measures (RFMs)');
+        }
+
+        $opp = Opportunity::with(['jobSiteCustomer', 'parentCustomer'])->find((int) ($in['opportunity_id'] ?? 0));
+        if (! $opp) {
+            throw new AgentToolValidationException('opportunity_id must be an existing opportunity. Find or create the job first.');
+        }
+
+        $when = $this->rfmTime($in['scheduled_at'] ?? null);
+        $types = $this->flooringTypes($in['flooring_types'] ?? null);
+        $estimator = $this->employee($in['estimator_name'] ?? null);
+        $installer = $this->installer($in['installer_name'] ?? null);
+
+        if (empty($in['confirmed_new'])) {
+            $open = $opp->rfms()->with(['estimator', 'installer', 'opportunity'])->whereIn('status', ['pending', 'confirmed'])->get();
+            if ($open->isNotEmpty()) {
+                return [
+                    'result' => [
+                        'created' => false,
+                        'reason' => 'already_booked',
+                        'message' => 'This job already has an open measure. Ask the user whether to change that one (update_rfm) '
+                            . 'or book another; only call again with confirmed_new=true if they want another.',
+                        'open_measures' => $open->map(fn ($r) => $this->lookups->rfmPayload($r))->values()->all(),
+                    ],
+                    'cards' => $open->map(fn ($r) => $this->lookups->rfmCard($r))->values()->all(),
+                    'summary' => 'create_rfm: held, open measure ' . $open->map(fn ($r) => "#{$r->id}")->implode(', '),
+                ];
+            }
+        }
+
+        // Site address defaults to the job site's, as the form pre-fills it
+        $site = $opp->jobSiteCustomer ?? $opp->parentCustomer;
+        $address = [
+            'site_address' => $this->clean($in['site_address'] ?? null) ?? $site?->address,
+            'site_address2' => array_key_exists('site_address', $in) ? null : $site?->address2,
+            'site_city' => $this->clean($in['site_city'] ?? null) ?? (array_key_exists('site_address', $in) ? null : $site?->city),
+            'site_province' => $this->clean($in['site_province'] ?? null) ?? (array_key_exists('site_address', $in) ? 'BC' : ($site?->province ?: 'BC')),
+            'site_postal_code' => $this->clean($in['site_postal_code'] ?? null) ?? (array_key_exists('site_address', $in) ? null : $site?->postal_code),
+        ];
+
+        $oppBefore = ['requires_rfm' => $opp->getRawOriginal('requires_rfm'), 'status' => $opp->status];
+        $notify = $this->rfmNotify($in, true, (bool) $installer);
+
+        $rfm = $this->rfms->create($opp, [
+            'estimator_id' => $estimator->id,
+            'installer_id' => $installer?->id,
+            'flooring_type' => $types,
+            'scheduled_at' => $when->toDateTimeString(),
+            ...$address,
+            'special_instructions' => $this->clean($in['special_instructions'] ?? null),
+        ], $notify);
+
+        $rfm->refresh();
+        $opp->refresh();
+        $action = $this->actions->record($chat, $user, 'create_rfm', 'rfm', $rfm->id,
+            ['opportunity' => $oppBefore],
+            [
+                ...$this->rfmSnapshot($rfm),
+                '_meta' => [
+                    'opportunity' => ['requires_rfm' => $opp->getRawOriginal('requires_rfm'), 'status' => $opp->status],
+                    'notified' => array_keys(array_filter($notify)),
+                ],
+            ]);
+
+        return [
+            'result' => [
+                'created' => true,
+                'rfm_id' => $rfm->id,
+                'measure' => $this->lookups->rfmPayload($rfm->load(['estimator', 'installer'])),
+                'opportunity_status' => $opp->status,
+                ...$this->notifiedList($notify, $rfm, 'booked'),
+                'heads_up' => $this->estimatorClashes($rfm),
+                'action_id' => $action->id,
+            ],
+            'cards' => [$this->withAction($this->lookups->rfmCard($rfm), $action)],
+            'summary' => "create_rfm: #{$rfm->id} on opportunity #{$opp->id} at {$rfm->scheduled_at}",
+        ];
+    }
+
+    // ── update_rfm ───────────────────────────────────────────────────────────
+
+    public function updateRfm(User $user, AgentChat $chat, array $in): array
+    {
+        if (! $this->allowed($user, 'edit rfms')) {
+            return $this->denied('edit measures (RFMs)');
+        }
+
+        $rfm = Rfm::with(['estimator', 'installer', 'opportunity'])->find((int) ($in['rfm_id'] ?? 0));
+        if (! $rfm) {
+            throw new AgentToolValidationException("There is no measure (RFM) #{$in['rfm_id']}. get_opportunity lists a job's measures with their ids.");
+        }
+
+        $changes = [];
+        if (! empty($in['scheduled_at'])) {
+            $changes['scheduled_at'] = $this->rfmTime($in['scheduled_at'])->toDateTimeString();
+        }
+        if (! empty($in['estimator_name'])) {
+            $changes['estimator_id'] = $this->employee($in['estimator_name'])->id;
+        }
+        if (array_key_exists('installer_name', $in) && $in['installer_name'] !== null) {
+            $changes['installer_id'] = in_array(mb_strtolower(trim($in['installer_name'])), ['', 'none', 'remove', 'no installer'], true)
+                ? null
+                : $this->installer($in['installer_name'])->id;
+        }
+        if (! empty($in['flooring_types'])) {
+            $changes['flooring_type'] = $this->flooringTypes($in['flooring_types']);
+        }
+        foreach (['site_address', 'site_city', 'site_province', 'site_postal_code', 'special_instructions'] as $field) {
+            if (array_key_exists($field, $in) && $in[$field] !== null) {
+                $changes[$field] = $this->clean($in[$field]);
+            }
+        }
+
+        $newStatus = null;
+        if (! empty($in['status'])) {
+            $newStatus = mb_strtolower(trim($in['status']));
+            if (! in_array($newStatus, Rfm::STATUSES, true)) {
+                throw new AgentToolValidationException('status must be one of: ' . implode(', ', Rfm::STATUSES) . '.');
+            }
+            if ($newStatus === $rfm->status) {
+                $newStatus = null;
+            }
+        }
+
+        // Only what actually changes
+        $changes = array_filter($changes, function ($v, $k) use ($rfm) {
+            if ($k === 'flooring_type') {
+                return array_values((array) $rfm->flooring_type) !== array_values($v);
+            }
+            if ($k === 'scheduled_at') {
+                return $rfm->scheduled_at->toDateTimeString() !== $v;
+            }
+
+            return (string) $rfm->getRawOriginal($k) !== (string) $v;
+        }, ARRAY_FILTER_USE_BOTH);
+
+        if (! $changes && ! $newStatus) {
+            throw new AgentToolValidationException('Nothing to change: those values are already set.');
+        }
+
+        $before = $this->rfmSnapshot($rfm);
+
+        // The edit form auto-ticks the estimator (and installer) when the visit itself moves or changes hands
+        $keyChange = (bool) array_intersect(array_keys($changes), ['scheduled_at', 'estimator_id', 'installer_id', 'site_address', 'site_city', 'site_postal_code']);
+        $notify = $this->rfmNotify($in, $keyChange, (bool) ($changes['installer_id'] ?? $rfm->installer_id));
+
+        $changeList = [];
+        if ($changes) {
+            $changeList = $this->rfms->update($rfm, [...$this->rfmEditable($rfm), ...$changes], $changes ? $notify : []);
+        }
+        if ($newStatus) {
+            $this->rfms->setStatus($rfm, $newStatus);
+        }
+
+        $rfm->refresh()->load(['estimator', 'installer']);
+        $action = $this->actions->record($chat, $user, 'update_rfm', 'rfm', $rfm->id, $before, [
+            ...$this->rfmSnapshot($rfm),
+            '_meta' => ['notified' => $changes ? array_keys(array_filter($notify)) : []],
+        ]);
+
+        return [
+            'result' => [
+                'updated' => true,
+                'rfm_id' => $rfm->id,
+                'changed' => [...array_keys($changeList), ...($newStatus ? ['Status'] : [])],
+                'now' => $this->lookups->rfmPayload($rfm),
+                ...($changes ? $this->notifiedList($notify, $rfm, 'updated') : ['notified' => [], 'not_sent' => []]),
+                'heads_up' => isset($changes['scheduled_at']) || isset($changes['estimator_id']) ? $this->estimatorClashes($rfm) : [],
+                'action_id' => $action->id,
+            ],
+            'cards' => [$this->withAction($this->lookups->rfmCard($rfm), $action)],
+            'summary' => "update_rfm(#{$rfm->id}): " . implode(', ', [...array_keys($changes), ...($newStatus ? ["status={$newStatus}"] : [])]),
+        ];
+    }
+
+    /** The fields the RFM edit form always submits, so a partial change keeps the rest. */
+    private function rfmEditable(Rfm $rfm): array
+    {
+        return [
+            'estimator_id' => $rfm->estimator_id,
+            'installer_id' => $rfm->installer_id,
+            'flooring_type' => (array) $rfm->flooring_type,
+            'scheduled_at' => $rfm->scheduled_at->toDateTimeString(),
+            'site_address' => $rfm->site_address,
+            'site_address2' => $rfm->site_address2,
+            'site_city' => $rfm->site_city,
+            'site_province' => $rfm->site_province,
+            'site_postal_code' => $rfm->site_postal_code,
+            'special_instructions' => $rfm->special_instructions,
+        ];
+    }
+
+    /** Raw DB values, compared by Undo to tell whether someone has edited it since. */
+    public function rfmSnapshot(Rfm $rfm): array
+    {
+        return collect(['estimator_id', 'installer_id', 'flooring_type', 'scheduled_at', 'site_address', 'site_city',
+            'site_province', 'site_postal_code', 'special_instructions', 'status'])
+            ->mapWithKeys(fn ($k) => [$k => $rfm->getRawOriginal($k)])->all();
+    }
+
+    private function rfmTime(?string $value): Carbon
+    {
+        $value = trim((string) $value);
+        if ($value === '') {
+            throw new AgentToolValidationException('scheduled_at is required: ask the user for the day and time of the measure.');
+        }
+        if (! preg_match('/\d{1,2}:\d{2}|\d\s*(am|pm)/i', $value)) {
+            throw new AgentToolValidationException('A measure needs a time as well as a date. Ask the user what time.');
+        }
+        try {
+            $when = Carbon::parse($value, config('app.timezone'));
+        } catch (\Exception) {
+            throw new AgentToolValidationException("\"{$value}\" isn't a date and time I can read. Use YYYY-MM-DD HH:MM.");
+        }
+        if ($when->isPast()) {
+            throw new AgentToolValidationException('That time (' . $when->format('D M j, Y g:i A') . ') is in the past. Check the date with the user.');
+        }
+
+        return $when;
+    }
+
+    private function flooringTypes($value): array
+    {
+        $aliases = ['vinyl' => 'Vinyl / LVP', 'lvp' => 'Vinyl / LVP', 'lvt' => 'Vinyl / LVP', 'vinyl plank' => 'Vinyl / LVP',
+            'sheet vinyl' => 'Vinyl / LVP', 'wood' => 'Hardwood', 'engineered' => 'Hardwood', 'engineered hardwood' => 'Hardwood',
+            'cabinet' => 'Cabinets', 'kitchen cabinets' => 'Cabinets', 'carpets' => 'Carpet', 'tiles' => 'Tile'];
+
+        $out = [];
+        foreach ((array) $value as $v) {
+            $key = mb_strtolower(trim((string) $v));
+            $match = collect(Rfm::FLOORING_TYPES)->first(fn ($t) => mb_strtolower($t) === $key) ?? ($aliases[$key] ?? null);
+            if (! $match) {
+                throw new AgentToolValidationException("\"{$v}\" isn't a measure type. Use: " . implode(', ', Rfm::FLOORING_TYPES) . '.');
+            }
+            $out[] = $match;
+        }
+
+        if (! $out) {
+            throw new AgentToolValidationException('Say what is being measured (' . implode(', ', Rfm::FLOORING_TYPES) . '). Ask the user if they didn\'t say.');
+        }
+
+        return array_values(array_unique($out));
+    }
+
+    private function installer(?string $name): ?Installer
+    {
+        $name = trim((string) $name);
+        if ($name === '') {
+            return null;
+        }
+
+        $match = Installer::where('status', 'active')->get()
+            ->filter(fn ($i) => str_contains(mb_strtolower($i->company_name . ' ' . $i->contact_name), mb_strtolower($name)));
+
+        if ($match->count() === 1) {
+            return $match->first();
+        }
+
+        throw new AgentToolValidationException($match->isEmpty()
+            ? "No active installer matching \"{$name}\"."
+            : "\"{$name}\" matches more than one installer: " . $match->pluck('company_name')->implode(', ') . '.');
+    }
+
+    /** $staff: notify the estimator (and installer) as the form would by default. */
+    private function rfmNotify(array $in, bool $staff, bool $hasInstaller): array
+    {
+        $staff = $staff && ($in['notify_staff'] ?? true) !== false;
+
+        return [
+            'email_estimator' => $staff,
+            'sms_estimator' => $staff,
+            'email_installer' => $staff && $hasInstaller,
+            'sms_installer' => $staff && $hasInstaller,
+            'email_pm' => ! empty($in['notify_pm']),
+            'sms_pm' => ! empty($in['notify_pm']),
+            'sms_customer' => ! empty($in['notify_customer']),
+        ];
+    }
+
+    /**
+     * Who will really hear about it, after the admin settings and missing phone/email,
+     * so the agent never says "I texted the customer" when texting is off.
+     *
+     * @return array{notified: string[], not_sent: string[]}
+     */
+    private function notifiedList(array $notify, Rfm $rfm, string $kind): array
+    {
+        $rfm->loadMissing(['estimator', 'installer', 'opportunity.projectManager', 'opportunity.jobSiteCustomer']);
+        $mailOn = (bool) \App\Models\Setting::get('mail_notifications_enabled', '1');
+        $smsOn = (bool) \App\Models\Setting::get('sms_enabled', '0') && (bool) \App\Models\Setting::get("sms_notify_rfm_{$kind}");
+        $smsTo = array_filter(explode(',', \App\Models\Setting::get("sms_rfm_{$kind}_to", 'estimator,pm,installer')));
+        $pm = $rfm->opportunity?->projectManager;
+        $customer = $rfm->opportunity?->jobSiteCustomer;
+
+        $people = [
+            'estimator' => ['email' => $rfm->estimator?->email, 'phone' => $rfm->estimator?->phone, 'label' => 'estimator'],
+            'installer' => ['email' => $rfm->installer?->email, 'phone' => $rfm->installer?->mobile ?: $rfm->installer?->phone, 'label' => 'installer'],
+            'pm' => ['email' => $pm?->email, 'phone' => $pm?->mobile, 'label' => 'project manager'],
+        ];
+
+        $sent = [];
+        $notSent = [];
+        foreach ($people as $key => $p) {
+            $how = [];
+            if (! empty($notify["email_{$key}"])) {
+                if (! $mailOn) {
+                    $notSent[] = "{$p['label']} email: email notifications are turned off";
+                } elseif (! $p['email']) {
+                    $notSent[] = "{$p['label']} email: no email address on file";
+                } else {
+                    $how[] = 'email';
+                }
+            }
+            if (! empty($notify["sms_{$key}"])) {
+                if (! $smsOn || ! in_array($key, $smsTo, true)) {
+                    $notSent[] = "{$p['label']} text: texting for measures is turned off in settings";
+                } elseif (! $p['phone']) {
+                    $notSent[] = "{$p['label']} text: no phone number on file";
+                } else {
+                    $how[] = 'text';
+                }
+            }
+            if ($how) {
+                $sent[] = "{$p['label']} (" . implode(' + ', $how) . ')';
+            }
+        }
+
+        if (! empty($notify['sms_customer'])) {
+            if (! $smsOn || ! in_array('customer', $smsTo, true)) {
+                $notSent[] = 'customer text: texting customers about measures is turned off in settings';
+            } elseif ($customer?->sms_opted_out) {
+                $notSent[] = 'customer text: the customer has opted out of texts';
+            } elseif (! ($customer?->mobile ?? $customer?->phone)) {
+                $notSent[] = 'customer text: no phone number on file';
+            } else {
+                $sent[] = 'customer (text)';
+            }
+        }
+
+        return ['notified' => $sent, 'not_sent' => $notSent];
+    }
+
+    /** Other open measures for the same estimator within two hours. */
+    private function estimatorClashes(Rfm $rfm): array
+    {
+        return Rfm::with('opportunity.jobSiteCustomer', 'opportunity.parentCustomer')
+            ->where('estimator_id', $rfm->estimator_id)
+            ->where('id', '<>', $rfm->id)
+            ->whereIn('status', ['pending', 'confirmed'])
+            ->whereBetween('scheduled_at', [$rfm->scheduled_at->copy()->subMinutes(119), $rfm->scheduled_at->copy()->addMinutes(119)])
+            ->get()
+            ->map(fn ($r) => 'The estimator already has a measure at ' . $r->scheduled_at->format('g:i A')
+                . ' for ' . ($r->opportunity?->jobSiteOrParentName() ?: "RFM #{$r->id}") . '.')
+            ->all();
+    }
+
+    private function clean($v): ?string
+    {
+        return is_string($v) ? (trim($v) ?: null) : null;
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private function status(string $status): string
@@ -402,15 +778,21 @@ class WriteTools
             : "\"{$name}\" matches more than one PM: " . $match->pluck('name')->implode(', ') . '.');
     }
 
-    /** Defaults to Marco Bruni (agreed with Richard) unless the user names someone. */
+    /** Salesperson: defaults to Marco Bruni (agreed with Richard) unless the user names someone. */
     private function salesPerson(?string $name): Employee
+    {
+        return $this->employee($name);
+    }
+
+    /** An employee by name; Marco Bruni when none is given (he does most sales and measures). */
+    private function employee(?string $name): Employee
     {
         $name = trim((string) $name);
 
         if ($name === '') {
             $marco = Employee::where('first_name', 'Marco')->where('last_name', 'Bruni')->first() ?? Employee::find(2);
             if (! $marco) {
-                throw new AgentToolValidationException('Couldn\'t find the default salesperson (Marco). Ask the user who the salesperson is.');
+                throw new AgentToolValidationException('Couldn\'t find the default (Marco Bruni). Ask the user who it should be.');
             }
 
             return $marco;

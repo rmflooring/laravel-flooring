@@ -17,8 +17,8 @@ return new class extends Migration
             $table->id();
             $table->foreignId('agent_chat_id')->nullable()->constrained()->nullOnDelete();
             $table->foreignId('user_id')->nullable()->constrained()->nullOnDelete();
-            $table->string('action', 40); // create_customer | create_opportunity | update_opportunity
-            $table->string('subject_type', 30); // customer | opportunity
+            $table->string('action', 40); // create_customer | create_opportunity | update_opportunity | create_rfm | update_rfm
+            $table->string('subject_type', 30); // customer | opportunity | rfm
             $table->unsignedBigInteger('subject_id');
             $table->json('before')->nullable();
             $table->json('after')->nullable();

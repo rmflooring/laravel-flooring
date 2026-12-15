@@ -301,6 +301,29 @@ immediately (no confirm step); every one is logged in `agent_actions` and its ca
 - Gotcha: `customers.customer_type` is NOT NULL; job sites get `individual` (like most existing job sites).
 - Cost seen in testing: ~$0.06 per turn (5-turn create/update/undo conversation ≈ $0.30).
 
+## Agent page — book and change measures (RFMs) (2026-12-15) — checkpoint 3b
+
+- Tools `create_rfm` / `update_rfm` (in `WriteTools`), permissions `create rfms` / `edit rfms`.
+- RFM booking logic moved out of `Pages\RfmController` into `App\Services\RfmBookingService`
+  (create, update, setStatus, forceDelete + calendar/email/SMS). The form and the agent share it; the
+  controller only validates and maps its notify checkboxes (`notifyFlags()`).
+- Defaults: estimator Marco Bruni; site address from the job site customer; needs a day AND a time and at
+  least one type (aliases: lvp/vinyl → "Vinyl / LVP", wood → Hardwood…); past times refused. An open
+  (pending/confirmed) measure on the job holds a new booking until the user confirms (`confirmed_new`).
+- Who is notified: estimator (+ installer) by email and text, like the form's defaults on create and the edit
+  form's auto-tick when time/address/estimator/installer change. PM and customer ONLY when the user asks
+  (`notify_pm`, `notify_customer`). The result's `notified` / `not_sent` reflect the real settings
+  (mail_notifications_enabled, sms_enabled, sms_notify_rfm_booked/updated, sms_rfm_*_to) and missing
+  phone/email, so the agent doesn't claim a text went out when texting is off.
+- `heads_up`: other open measures for the same estimator within 2 hours.
+- Undo: booking → force-deletes the RFM + calendar event and puts the job's requires_rfm/status back if the
+  booking was what set them; refused once someone edits the RFM or it's completed. A change → old values
+  restored via the service, and whoever was notified of the change is notified again.
+- get_opportunity now returns `measures` (all RFMs with ids) so the agent can pick one to change.
+- DEV WARNING: dev sends real email through Microsoft Graph (mail_notifications_enabled=1), so booking a
+  measure on dev (form or agent) emails the real estimator. Texts are off on dev (sms_enabled=0).
+  Tests stub `GraphMailService` with `app()->instance`.
+
 ## Env Vars
 
 | Var | Purpose |

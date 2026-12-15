@@ -552,8 +552,72 @@ class AgentToolRegistry
                 ],
             ],
             [
+                'name' => 'create_rfm',
+                'description' => 'Book a site measure (RFM, request for measure) on a job. Needs the opportunity, '
+                    . 'the day and time, and what is being measured. Estimator defaults to Marco Bruni; the site '
+                    . 'address defaults to the job site customer\'s address. It goes into the RFM calendar, moves '
+                    . 'a New job to Awaiting Site Measure, and emails/texts the estimator (and installer, if any). '
+                    . 'The project manager and the customer are only notified if notify_pm / notify_customer is '
+                    . 'true, which only happens when the user asks. If the job already has an open measure it books '
+                    . 'nothing and returns it; ask whether to change that one or book another (confirmed_new=true). '
+                    . 'Takes effect immediately; the user gets an Undo link.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'opportunity_id' => ['type' => 'integer'],
+                        'scheduled_at' => ['type' => 'string', 'description' => 'Local (Pacific) date and time, YYYY-MM-DD HH:MM, 24-hour.'],
+                        'flooring_types' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string', 'enum' => \App\Models\Rfm::FLOORING_TYPES],
+                            'description' => 'What is being measured.',
+                        ],
+                        'estimator_name' => ['type' => 'string', 'description' => 'Only if the user names someone other than Marco.'],
+                        'installer_name' => ['type' => 'string', 'description' => 'Only if the user wants an installer to attend.'],
+                        'site_address' => ['type' => 'string', 'description' => 'Only if different from the job site\'s address (street only).'],
+                        'site_city' => ['type' => 'string'],
+                        'site_province' => ['type' => 'string'],
+                        'site_postal_code' => ['type' => 'string'],
+                        'special_instructions' => ['type' => 'string', 'description' => 'Access notes, lockbox code, who to meet, etc.'],
+                        'notify_pm' => ['type' => 'boolean', 'description' => 'Email/text the project manager. Only if asked.'],
+                        'notify_customer' => ['type' => 'boolean', 'description' => 'Text the customer. Only if asked.'],
+                        'notify_staff' => ['type' => 'boolean', 'description' => 'False only if the user says not to tell the estimator.'],
+                        'confirmed_new' => ['type' => 'boolean', 'description' => 'Only true after the user chose to book another measure over the open one.'],
+                    ],
+                    'required' => ['opportunity_id', 'scheduled_at', 'flooring_types'],
+                ],
+            ],
+            [
+                'name' => 'update_rfm',
+                'description' => 'Change an existing measure (RFM) by its rfm_id (get_opportunity lists them): reschedule, '
+                    . 'change estimator or installer (installer_name "none" removes it), what is measured, address, '
+                    . 'instructions, or status (pending, confirmed, completed, cancelled). Only pass what changes. '
+                    . 'When the time, address, estimator or installer change, the estimator (and installer) are '
+                    . 'notified like the edit form does; PM/customer only if asked. Updates the calendar. Takes '
+                    . 'effect immediately; the user gets an Undo link.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'rfm_id' => ['type' => 'integer'],
+                        'scheduled_at' => ['type' => 'string', 'description' => 'New local date and time, YYYY-MM-DD HH:MM.'],
+                        'flooring_types' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => \App\Models\Rfm::FLOORING_TYPES], 'description' => 'The full new list.'],
+                        'estimator_name' => ['type' => 'string'],
+                        'installer_name' => ['type' => 'string'],
+                        'site_address' => ['type' => 'string'],
+                        'site_city' => ['type' => 'string'],
+                        'site_province' => ['type' => 'string'],
+                        'site_postal_code' => ['type' => 'string'],
+                        'special_instructions' => ['type' => 'string'],
+                        'status' => ['type' => 'string', 'enum' => \App\Models\Rfm::STATUSES],
+                        'notify_pm' => ['type' => 'boolean'],
+                        'notify_customer' => ['type' => 'boolean'],
+                        'notify_staff' => ['type' => 'boolean', 'description' => 'False only if the user says not to tell the estimator.'],
+                    ],
+                    'required' => ['rfm_id'],
+                ],
+            ],
+            [
                 'name' => 'undo_action',
-                'description' => 'Undo something you created or changed earlier in this chat, by its action id (listed '
+                'description' => 'Undo something you created, booked or changed earlier in this chat, by its action id (listed '
                     . 'in your instructions under "Changes made in this chat"). Refused once something else depends '
                     . 'on the record, e.g. an estimate on a new opportunity, or if someone has edited it since.',
                 'input_schema' => [
