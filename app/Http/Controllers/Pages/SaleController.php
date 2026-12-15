@@ -963,20 +963,7 @@ public function stagePickTicket(Request $request, Sale $sale, PickTicketService 
 
     // SMS notification to customer
     if ($request->boolean('sms_customer')) {
-        $phone = $sale->job_mobile ?: $sale->job_phone;
-        if ($phone) {
-            $deliveryLine = $pt->delivery_date
-                ? ' Your delivery is scheduled for ' . $pt->delivery_date->format('l, F j') . ($pt->delivery_time ? ' at ' . \Carbon\Carbon::createFromFormat('H:i', $pt->delivery_time)->format('g:i A') : '') . '.'
-                : '';
-
-            $body = 'Hi' . ($sale->homeowner_name ? ' ' . explode(' ', trim($sale->homeowner_name))[0] : '') . ','
-                . $deliveryLine
-                . ' Your flooring materials are being prepared for delivery'
-                . ($sale->job_name ? ' for ' . $sale->job_name : '') . '.'
-                . ' Please contact us if you have any questions.';
-
-            $smsService->send($phone, $body, 'pt_delivery', $pt);
-        }
+        $ptService->textCustomerAboutDelivery($pt, $sale, $smsService);
     }
 
     return back()->with('success', 'Pick ticket ' . $pt->pt_number . ' staged for ' . $pt->fulfillment_type_label . '.');

@@ -25,6 +25,31 @@ class PickTicketService
     public function __construct(private InventoryService $inventory) {}
 
     /**
+     * Text the homeowner that their materials are being prepared for delivery.
+     * Shared by staging from the sale page and from the work order page.
+     * Returns false when the sale has no job phone or the send fails.
+     */
+    public function textCustomerAboutDelivery(PickTicket $pt, Sale $sale, SmsService $sms): bool
+    {
+        $phone = $sale->job_mobile ?: $sale->job_phone;
+        if (! $phone) {
+            return false;
+        }
+
+        $deliveryLine = $pt->delivery_date
+            ? ' Your delivery is scheduled for ' . $pt->delivery_date->format('l, F j') . ($pt->delivery_time ? ' at ' . \Carbon\Carbon::createFromFormat('H:i', $pt->delivery_time)->format('g:i A') : '') . '.'
+            : '';
+
+        $body = 'Hi' . ($sale->homeowner_name ? ' ' . explode(' ', trim($sale->homeowner_name))[0] : '') . ','
+            . $deliveryLine
+            . ' Your flooring materials are being prepared for delivery'
+            . ($sale->job_name ? ' for ' . $sale->job_name : '') . '.'
+            . ' Please contact us if you have any questions.';
+
+        return $sms->send($phone, $body, 'pt_delivery', $pt);
+    }
+
+    /**
      * Create, update, or remove a pick ticket's warehouse delivery calendar event
      * to match its current fulfillment_type/delivery_date/delivery_time/staging_notes.
      *

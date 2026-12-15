@@ -303,7 +303,7 @@ class WorkOrderController extends Controller
     }
 
     // ── Stage Work Order — create a staging pick ticket ───────────
-    public function stagePickTicket(Request $request, Sale $sale, WorkOrder $workOrder, PickTicketService $service): RedirectResponse
+    public function stagePickTicket(Request $request, Sale $sale, WorkOrder $workOrder, PickTicketService $service, SmsService $smsService): RedirectResponse
     {
         abort_if($workOrder->sale_id !== $sale->id, 404);
 
@@ -335,17 +335,30 @@ class WorkOrderController extends Controller
             'fulfillment_type' => ['nullable', 'in:pickup,delivery'],
             'delivery_date'   => ['nullable', 'date'],
             'delivery_time'   => ['nullable', 'date_format:H:i'],
+            'sms_customer'    => ['nullable', 'boolean'],
         ]);
 
-        $service->createFromWorkOrder(
+        // Same behaviour as staging from the sale page: fall back to the WO's install
+        // date, put deliveries on the warehouse calendar, optionally text the customer.
+        $pt = $service->createFromWorkOrder(
             $workOrder,
             $request->input('staging_notes'),
             $request->input('fulfillment_type'),
-            $request->input('delivery_date'),
+            $request->input('delivery_date') ?: $workOrder->scheduled_date?->format('Y-m-d'),
             $request->input('delivery_time'),
         );
 
-        return back()->with('success', 'Staging pick ticket created.');
+        if ($pt->fulfillment_type === 'delivery' && $pt->delivery_date) {
+            if (! $service->syncDeliveryCalendarEvent($pt)) {
+                session()->flash('warning', 'Pick ticket staged, but the delivery calendar event could not be created. Your Microsoft 365 connection may have expired.');
+            }
+        }
+
+        if ($pt->fulfillment_type === 'delivery' && $request->boolean('sms_customer')) {
+            $service->textCustomerAboutDelivery($pt, $sale, $smsService);
+        }
+
+        return back()->with('success', 'Pick ticket ' . $pt->pt_number . ' staged for ' . ($pt->fulfillment_type_label ?? 'staging') . '.');
     }
 
     public function edit(Sale $sale, WorkOrder $workOrder)

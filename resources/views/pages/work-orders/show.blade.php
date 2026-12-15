@@ -660,6 +660,29 @@
                                   placeholder="e.g. Deliver to the loading bay. Handle with care."
                                   class="block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-orange-500 focus:ring-orange-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400">{{ old('staging_notes') }}</textarea>
                     </div>
+
+                    <p x-show="fulfillmentType === 'delivery'" class="text-xs text-gray-500 dark:text-gray-400">
+                        Deliveries with a date go on the warehouse calendar.
+                        @if ($workOrder->scheduled_date)
+                            If you leave the date blank, the install date ({{ $workOrder->scheduled_date->format('M j, Y') }}) is used.
+                        @endif
+                    </p>
+
+                    {{-- SMS Customer (delivery only, when phone available) — same as staging from the sale page --}}
+                    @php $customerPhone = $sale->job_mobile ?: $sale->job_phone; @endphp
+                    @if ($customerPhone)
+                        <div x-show="fulfillmentType === 'delivery'" x-cloak>
+                            <label class="flex items-start gap-3 cursor-pointer">
+                                <input type="checkbox" name="sms_customer" value="1"
+                                       class="mt-0.5 rounded text-orange-600 focus:ring-orange-500">
+                                <div>
+                                    <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Notify customer by SMS</span>
+                                    <p class="mt-0.5 text-xs text-gray-400">Will send to {{ $customerPhone }}{{ $sale->job_mobile ? ' (mobile)' : '' }}.</p>
+                                </div>
+                            </label>
+                        </div>
+                    @endif
+
                     <div class="rounded-md bg-orange-50 px-3 py-2 text-xs text-orange-700 dark:bg-orange-900/20 dark:text-orange-300">
                         Staged by: <strong>{{ auth()->user()->name }}</strong> · {{ now()->format('M j, Y') }}
                     </div>
