@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\AgentEmailSender;
 use App\Models\AgentNotificationSetting;
 use App\Models\AgentSetting;
+use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -19,6 +21,8 @@ class AgentSettingsController extends Controller
 
         return view('admin.settings.agent', [
             'settings' => $settings,
+            'senders' => AgentEmailSender::with('user:id,name,email')->orderBy('name')->orderBy('email')->get(),
+            'staff' => User::whereNotNull('email')->orderBy('name')->get(['id', 'name', 'email']),
             'taskTypes' => AgentTaskController::TASK_TYPES,
             'bccEnabled' => $bccEnabled,
         ]);
@@ -29,8 +33,6 @@ class AgentSettingsController extends Controller
         $validated = $request->validate([
             'admin_notification_email' => ['nullable', 'email', 'max:255'],
             'rate_limit_per_sender_per_hour' => ['required', 'integer', 'min:1'],
-            'allowed_sender_domains' => ['nullable', 'string'],
-            'allowed_sender_addresses' => ['nullable', 'string'],
             'bcc' => ['nullable', 'array'],
             'bcc.*' => ['string'],
         ]);
@@ -39,8 +41,6 @@ class AgentSettingsController extends Controller
         $settings->update([
             'admin_notification_email' => $validated['admin_notification_email'] ?: null,
             'rate_limit_per_sender_per_hour' => $validated['rate_limit_per_sender_per_hour'],
-            'allowed_sender_domains' => $this->linesToArray($validated['allowed_sender_domains'] ?? ''),
-            'allowed_sender_addresses' => $this->linesToArray($validated['allowed_sender_addresses'] ?? ''),
         ]);
 
         $bcc = $request->input('bcc', []);
@@ -52,14 +52,5 @@ class AgentSettingsController extends Controller
         }
 
         return back()->with('success', 'Agent settings saved.');
-    }
-
-    private function linesToArray(string $text): array
-    {
-        return collect(preg_split('/\r\n|\r|\n/', $text))
-            ->map(fn ($line) => trim($line))
-            ->filter()
-            ->values()
-            ->all();
     }
 }
