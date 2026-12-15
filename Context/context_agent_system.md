@@ -170,14 +170,6 @@ Fixed: `AttachDocumentService` now writes `'documents'`. Fixed the one existing 
 
 ---
 
-## Shared AgentRunner + usage/audit logging (2026-12-15) — Command Agent checkpoint 1
-
-`App\Services\Agent\AgentRunner::run()` is now the one tool-use loop for every agent. `ProcessAgentTask` (email) and `RunKnowledgeChatQuery` (knowledge chat) both call it with their own tools, system prompt and a tool-executor closure; the upcoming Agent page will too. The executor returns `['content', 'is_error', 'stop', 'summary']`; `stop` ends the run (email's `request_clarification`/`no_actionable_intent`). Outcome is `final` / `stopped` / `max_iterations`. An exception thrown by a tool is caught, logged, and returned to Claude as an error tool_result (previously it failed the job and the queue retried it, re-running earlier actions).
-
-Every Claude request is logged to `agent_api_calls` (channel, user, task/conversation, model, tokens, stop_reason, duration) and every tool call to `agent_tool_calls` (the audit log: tool, input, is_error, result summary). Channels: `email`, `knowledge`, `command`. Admin views for these come in a later checkpoint.
-
-Queue: `ProcessAgentTask::$timeout` is 600s and the database queue's `retry_after` default was raised 90 → 660s. It must stay above the longest job timeout, or a slow job is picked up a second time and its actions run twice.
-
 ## Architecture / Flow
 
 ```
@@ -199,7 +191,7 @@ agent:check-inbound-mail (scheduled every 2 min, polls agent@rmflooring.ca via G
         AgentNotificationSetting::bccEnabledFor($task_type), logs to agent_notifications
 ```
 
-- `ClaudeAgentService` (`app/Services/Agent/ClaudeAgentService.php`) — raw `Http::post()` to `https://api.anthropic.com/v1/messages` Model `claude-opus-5-5` (since 2026-12-15), adaptive thinking (always on for this model), `output_config.effort = medium` set explicitly, `max_tokens` 16000, server-side refusal fallbacks (`anthropic-beta: server-side-fallback-2026-07-01`, `fallbacks: "default"`). Key: `config('services.anthropic.key')` ← `ANTHROPIC_API_KEY` env.
+- `ClaudeAgentService` (`app/Services/Agent/ClaudeAgentService.php`) — raw `Http::post()` to `https://api.anthropic.com/v1/messages` (no PHP Anthropic SDK exists). Model `claude-opus-4-8`, adaptive thinking, `output_config.effort = medium`. Key: `config('services.anthropic.key')` ← `ANTHROPIC_API_KEY` env.
 - `AgentToolRegistry::forEmail()` (`app/Services/Agent/AgentToolRegistry.php`) — the JSON tool-schema array sent to Claude. Add new tools here as new modules land.
 - Route auth: `POST /api/agent/inbound-email` behind `api.key:AGENT_INBOUND_API_KEY` — `ApiKeyMiddleware` was extended (Module 1) to accept a middleware parameter naming which env var to check, defaulting to `LEAD_API_KEY` for backward compat with the existing `leads/incoming` webhook.
 

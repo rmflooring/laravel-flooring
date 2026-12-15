@@ -65,7 +65,7 @@ class RunKnowledgeChatQuery
         TEXT;
 
     public function __construct(
-        private AgentRunner $runner,
+        private ClaudeAgentService $claude,
         private KnowledgeSearchService $searchKnowledgeBase,
         private SearchLabourCatalogService $searchLabourCatalog,
         private SearchMaterialCatalogService $searchMaterialCatalog,
@@ -81,26 +81,40 @@ class RunKnowledgeChatQuery
 
         $toolsUsed = [];
         $sourceRefs = [];
+        $answer = null;
 
-        $run = $this->runner->run(
-            $messages,
-            AgentToolRegistry::forChat(),
-            self::SYSTEM_PROMPT,
-            function (array $toolUse) use ($user, &$toolsUsed, &$sourceRefs): array {
+        for ($i = 0; $i < self::MAX_TOOL_ITERATIONS; $i++) {
+            $response = $this->claude->sendWithTools($messages, AgentToolRegistry::forChat(), self::SYSTEM_PROMPT);
+            $content = $response['content'] ?? [];
+            $stopReason = $response['stop_reason'] ?? null;
+
+            $toolUses = array_values(array_filter($content, fn (array $b) => ($b['type'] ?? null) === 'tool_use'));
+
+            if ($stopReason !== 'tool_use' || empty($toolUses)) {
+                $answer = $this->extractText($content) ?: 'I wasn\'t able to come up with an answer to that.';
+                break;
+            }
+
+            $messages[] = ['role' => 'assistant', 'content' => $content];
+
+            $toolResults = [];
+            foreach ($toolUses as $toolUse) {
                 $toolsUsed[] = $toolUse['name'];
                 [$result, $refs] = $this->dispatchTool($user, $toolUse);
                 $sourceRefs = array_merge($sourceRefs, $refs);
 
-                return ['content' => json_encode($result)];
-            },
-            ['channel' => 'knowledge', 'user_id' => $user->id, 'conversation_id' => $conversation->id],
-            self::MAX_TOOL_ITERATIONS,
-        );
+                $toolResults[] = [
+                    'type' => 'tool_result',
+                    'tool_use_id' => $toolUse['id'],
+                    'content' => json_encode($result),
+                ];
+            }
+            $messages[] = ['role' => 'user', 'content' => $toolResults];
+        }
 
-        $answer = match ($run['outcome']) {
-            'final' => $run['text'] ?: 'I wasn\'t able to come up with an answer to that.',
-            default => 'I wasn\'t able to fully answer that within the allowed number of steps — try rephrasing or narrowing the question.',
-        };
+        if ($answer === null) {
+            $answer = 'I wasn\'t able to fully answer that within the allowed number of steps — try rephrasing or narrowing the question.';
+        }
 
         $query = AgentQuery::create([
             'user_id' => $user->id,
@@ -221,5 +235,13 @@ class RunKnowledgeChatQuery
         }
 
         return [['type' => $type, 'label' => $label]];
+    }
+
+    private function extractText(array $content): string
+    {
+        return collect($content)
+            ->filter(fn (array $b) => ($b['type'] ?? null) === 'text')
+            ->map(fn (array $b) => $b['text'] ?? '')
+            ->implode("\n");
     }
 }

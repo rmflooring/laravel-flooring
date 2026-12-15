@@ -14,15 +14,9 @@ class ClaudeAgentService
 {
     private const API_URL = 'https://api.anthropic.com/v1/messages';
 
-    // Claude Opus 5.5: thinking is always on (adaptive); depth is set with effort,
-    // whose default on this model is medium — set explicitly below.
-    public const MODEL = 'claude-opus-5-5';
+    private const MODEL = 'claude-opus-4-8';
 
-    private const MAX_TOKENS = 16000;
-
-    // If Claude's safety classifier declines a request (stop_reason "refusal"), the API
-    // re-runs it on a fallback model inside the same call instead of just stopping.
-    private const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
+    private const MAX_TOKENS = 4096;
 
     /**
      * @param  array  $messages  Messages API `messages` array (role/content pairs)
@@ -40,8 +34,7 @@ class ClaudeAgentService
             'x-api-key' => $key,
             'anthropic-version' => '2023-06-01',
             'content-type' => 'application/json',
-            'anthropic-beta' => self::FALLBACK_BETA,
-        ])->timeout(180)->post(self::API_URL, [
+        ])->post(self::API_URL, [
             'model' => self::MODEL,
             'max_tokens' => self::MAX_TOKENS,
             'system' => $system,
@@ -49,7 +42,6 @@ class ClaudeAgentService
             'tools' => $tools,
             'thinking' => ['type' => 'adaptive'],
             'output_config' => ['effort' => 'medium'],
-            'fallbacks' => 'default',
         ]);
 
         if (! $response->successful()) {
