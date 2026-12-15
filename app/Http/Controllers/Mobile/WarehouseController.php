@@ -17,7 +17,7 @@ class WarehouseController extends Controller
 
     public function index()
     {
-        $pendingPts  = PickTicket::whereIn('status', ['pending', 'ready', 'picked', 'staged', 'partially_delivered'])->count();
+        $pendingPts  = PickTicket::whereIn('status', PickTicket::WAREHOUSE_STATUSES)->count();
         $draftRfcs   = CustomerReturn::where('status', 'draft')->count();
         $draftRtvs   = InventoryReturn::where('status', 'draft')->count();
 
@@ -35,21 +35,25 @@ class WarehouseController extends Controller
 
         $query = PickTicket::with(['sale', 'workOrder'])
             ->when($search, fn ($q) => $q->where('pt_number', 'like', "%{$search}%"))
-            ->when($status === 'active', fn ($q) => $q->whereIn('status', ['pending', 'ready', 'picked', 'staged', 'partially_delivered']))
+            // "To do" = requested by an admin and not finished. Stock In tickets (not
+            // requested yet) stay off the warehouse list.
+            ->when($status === 'active', fn ($q) => $q->whereIn('status', PickTicket::WAREHOUSE_STATUSES))
             ->when($status !== 'active' && $status !== 'all', fn ($q) => $q->where('status', $status))
             ->orderByRaw("
                 CASE status
-                    WHEN 'pending'             THEN 0
-                    WHEN 'ready'               THEN 1
-                    WHEN 'picked'              THEN 2
-                    WHEN 'staged'              THEN 3
-                    WHEN 'partially_delivered' THEN 4
+                    WHEN 'ready'               THEN 0
+                    WHEN 'picked'              THEN 1
+                    WHEN 'staged'              THEN 2
+                    WHEN 'partially_delivered' THEN 3
+                    WHEN 'pending'             THEN 4
                     WHEN 'delivered'           THEN 5
                     WHEN 'returned'            THEN 6
                     WHEN 'cancelled'           THEN 7
                     ELSE 8
                 END
             ")
+            ->orderByRaw('delivery_date IS NULL')
+            ->orderBy('delivery_date')
             ->orderBy('id');
 
         $pickTickets = $query->paginate(25)->withQueryString();
@@ -93,7 +97,8 @@ class WarehouseController extends Controller
     public function updatePickTicketStatus(Request $request, PickTicket $pickTicket, PickTicketService $service)
     {
         $request->validate([
-            'action'         => ['required', 'in:mark_ready,mark_picked,deliver,cancel,revert_status'],
+            'action'         => ['required', 'in:mark_picked,mark_staged,deliver,cancel,revert_status'],
+            'staging_location' => ['nullable', 'string', 'max:255'],
             'received_by'    => ['nullable', 'string', 'max:255'],
             'delivery_notes' => ['nullable', 'string', 'max:2000'],
             'items'          => ['nullable', 'array'],
@@ -104,8 +109,8 @@ class WarehouseController extends Controller
 
         try {
             $result = match ($request->action) {
-                'mark_ready'    => $service->markReady($pickTicket),
                 'mark_picked'   => $service->markPicked($pickTicket),
+                'mark_staged'    => $service->markStaged($pickTicket, $request->input('staging_location')),
                 'deliver'       => $service->deliver(
                                        $pickTicket,
                                        $request->input('items', []),

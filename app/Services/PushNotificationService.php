@@ -49,6 +49,13 @@ class PushNotificationService
             'help'        => 'One hour before an RFM you are on.',
             'permissions' => null,
         ],
+        'pick_requested' => [
+            'label'         => 'Pick tickets to pick',
+            'help'          => 'An admin requests material for an installer pickup or a delivery.',
+            'permissions'   => ['view pick tickets'],
+            // On by default only for warehouse staff; anyone else with access can turn it on.
+            'default_roles' => ['Warehouse'],
+        ],
         'showroom_reminder' => [
             'label'       => 'Showroom visit reminders',
             'help'        => 'One hour before a showroom visit you are hosting.',
@@ -78,7 +85,11 @@ class PushNotificationService
             return false;
         }
 
-        return (bool) (($user->push_preferences ?? [])[$type] ?? true);
+        $default = isset(self::TYPES[$type]['default_roles'])
+            ? $user->hasAnyRole(self::TYPES[$type]['default_roles'])
+            : true;
+
+        return (bool) (($user->push_preferences ?? [])[$type] ?? $default);
     }
 
     private function hasAccess(User $user, ?array $permissions): bool

@@ -249,17 +249,26 @@ class PickTicketService
     }
 
     /**
-     * Create a staging pick ticket directly from a sale (no Work Order).
-     * Used for material-only orders where the customer is picking up or we are delivering.
-     * Items are selected by the user from the sale's material items.
+     * An admin requests material for pickup or delivery ("Request Pick").
+     *
+     * Makes one "Ready to Pick" ticket for the chosen material sale items — that is what
+     * puts it on the warehouse's to-do list. Any lines for those items already sitting on
+     * a "Stock In" ticket (stock received, not requested yet) are moved onto it, keeping
+     * their inventory allocations; a Stock In ticket left with no lines is removed. Items
+     * with no Stock In line get a placeholder line for the full quantity, which a later
+     * stock receipt claims (see createFromAllocation()).
+     *
+     * @param  int[]  $saleItemIds
+     * @throws \InvalidArgumentException when an item is already on an open request
      */
-    public function createFromSale(
+    public function requestPick(
         Sale $sale,
+        ?WorkOrder $workOrder,
         array $saleItemIds,
         string $fulfillmentType,
-        ?string $stagingNotes = null,
-        ?string $deliveryDate = null,
-        ?string $deliveryTime = null
+        ?string $notes = null,
+        ?string $date = null,
+        ?string $time = null,
     ): PickTicket {
         $saleItems = SaleItem::whereIn('id', $saleItemIds)
             ->whereHas('room', fn ($q) => $q->where('sale_id', $sale->id))
@@ -267,93 +276,144 @@ class PickTicketService
             ->orderBy('id')
             ->get();
 
-        return DB::transaction(function () use ($sale, $saleItems, $fulfillmentType, $stagingNotes, $deliveryDate, $deliveryTime) {
+        if ($saleItems->isEmpty()) {
+            throw new \InvalidArgumentException('Choose at least one material to request.');
+        }
+
+        $alreadyRequested = PickTicketItem::whereIn('sale_item_id', $saleItems->pluck('id'))
+            ->whereHas('pickTicket', fn ($q) => $q->where('sale_id', $sale->id)->whereIn('status', PickTicket::WAREHOUSE_STATUSES))
+            ->with('pickTicket:id,pt_number')
+            ->get();
+
+        if ($alreadyRequested->isNotEmpty()) {
+            throw new \InvalidArgumentException(
+                'Already requested on pick ticket ' . $alreadyRequested->pluck('pickTicket.pt_number')->unique()->implode(', ')
+                . '. Change or cancel that request instead.'
+            );
+        }
+
+        $pt = DB::transaction(function () use ($sale, $workOrder, $saleItems, $fulfillmentType, $notes, $date, $time) {
             $pt = PickTicket::create([
                 'sale_id'          => $sale->id,
-                'work_order_id'    => null,
-                'status'           => 'staged',
+                'work_order_id'    => $workOrder?->id,
+                'status'           => 'ready',
+                'requested_by'     => auth()->id(),
+                'ready_at'         => now(),
                 'fulfillment_type' => $fulfillmentType,
-                'staging_notes'    => $stagingNotes ?: null,
-                'delivery_date'    => $deliveryDate ?: null,
-                'delivery_time'    => $deliveryTime ?: null,
+                'staging_notes'    => $notes ?: null,
+                'delivery_date'    => $date ?: null,
+                'delivery_time'    => $time ?: null,
             ]);
 
-            foreach ($saleItems as $index => $saleItem) {
-                $itemName = implode(' — ', array_filter([
-                    $saleItem->product_type,
-                    $saleItem->manufacturer,
-                    $saleItem->style,
-                    $saleItem->color_item_number,
-                ])) ?: 'Material';
+            $stockInLines = PickTicketItem::whereIn('sale_item_id', $saleItems->pluck('id'))
+                ->whereHas('pickTicket', fn ($q) => $q->where('sale_id', $sale->id)->where('status', 'pending'))
+                ->get()
+                ->groupBy('sale_item_id');
+
+            $sort = 0;
+            foreach ($saleItems as $saleItem) {
+                $lines = $stockInLines->get($saleItem->id);
+
+                if ($lines && $lines->isNotEmpty()) {
+                    foreach ($lines as $line) {
+                        $line->update(['pick_ticket_id' => $pt->id, 'sort_order' => $sort++]);
+                    }
+                    continue;
+                }
 
                 PickTicketItem::create([
                     'pick_ticket_id'          => $pt->id,
                     'inventory_allocation_id' => null,
                     'sale_item_id'            => $saleItem->id,
-                    'item_name'               => $itemName,
+                    'item_name'               => implode(' — ', array_filter([
+                        $saleItem->product_type,
+                        $saleItem->manufacturer,
+                        $saleItem->style,
+                        $saleItem->color_item_number,
+                    ])) ?: 'Material',
                     'unit'                    => $saleItem->unit ?? '',
                     'quantity'                => self::effectiveQty($saleItem),
-                    'sort_order'              => $index,
+                    'sort_order'              => $sort++,
                 ]);
             }
+
+            // Stock In tickets whose lines all moved onto the request are now empty.
+            PickTicket::where('sale_id', $sale->id)
+                ->where('status', 'pending')
+                ->whereDoesntHave('items')
+                ->delete();
 
             return $pt;
         });
+
+        $this->notifyWarehouseOfRequest($pt->fresh(['sale', 'items']));
+
+        return $pt;
+    }
+
+    /** Phone alert to warehouse staff: something new is on their to-do list. */
+    private function notifyWarehouseOfRequest(PickTicket $pt): void
+    {
+        try {
+            $when = $pt->delivery_date
+                ? $pt->delivery_date->format('D M j') . ($pt->delivery_time ? ' ' . \Carbon\Carbon::createFromFormat('H:i', $pt->delivery_time)->format('g:i A') : '')
+                : 'No date set';
+
+            app(PushNotificationService::class)->notifyEveryone(
+                'pick_requested',
+                'Pick ticket ' . $pt->pt_number . ' — ' . ($pt->fulfillment_type === 'pickup' ? 'installer pickup' : 'delivery'),
+                trim(($pt->sale?->job_name ?: $pt->sale?->customer_name ?: 'Job') . ' · ' . $when . ' · ' . $pt->items->count() . ' item(s)'),
+                route('mobile.warehouse.pick-tickets.show', $pt),
+                'pt-' . $pt->id,
+            );
+        } catch (\Throwable $e) {
+            Log::warning('[PickTicket] Warehouse push failed', ['pt_id' => $pt->id, 'error' => $e->getMessage()]);
+        }
     }
 
     /**
-     * Create a staging pick ticket from a Work Order.
-     * Items are the material sale items linked to the WO via work_order_item_materials.
-     * No inventory allocation is required — this is a staging/preparation ticket.
+     * Admin cancels a request that hasn't left the building yet. Lines holding received
+     * stock go back to "Stock In" (the stock stays reserved for the job); placeholder
+     * lines are dropped. A request with no received stock at all is cancelled outright.
      */
-    public function createFromWorkOrder(
-        WorkOrder $workOrder,
-        ?string $stagingNotes = null,
-        ?string $fulfillmentType = null,
-        ?string $deliveryDate = null,
-        ?string $deliveryTime = null,
-    ): PickTicket {
-        $workOrder->loadMissing(['items.relatedMaterials.saleItem']);
+    public function cancelRequest(PickTicket $pickTicket, ?string $reason = null): void
+    {
+        if (! in_array($pickTicket->status, PickTicket::REQUEST_OPEN_STATUSES, true)) {
+            throw new \InvalidArgumentException('Only a request that has not been picked up or delivered can be cancelled.');
+        }
 
-        // Collect unique material sale items across all WO labour items
-        $materialSaleItems = $workOrder->items
-            ->flatMap(fn ($woItem) => $woItem->relatedMaterials)
-            ->map(fn ($mat) => $mat->saleItem)
-            ->filter()
-            ->unique('id')
-            ->values();
+        $this->removeDeliveryCalendarEvent($pickTicket);
 
-        return DB::transaction(function () use ($workOrder, $materialSaleItems, $stagingNotes, $fulfillmentType, $deliveryDate, $deliveryTime) {
-            $pt = PickTicket::create([
-                'sale_id'          => $workOrder->sale_id,
-                'work_order_id'    => $workOrder->id,
-                'status'           => 'staged',
-                'fulfillment_type' => $fulfillmentType ?: null,
-                'staging_notes'    => $stagingNotes ?: null,
-                'delivery_date'    => $deliveryDate ?: null,
-                'delivery_time'    => $deliveryTime ?: null,
-            ]);
+        DB::transaction(function () use ($pickTicket, $reason) {
+            $hasStock = $pickTicket->items()->whereNotNull('inventory_allocation_id')->exists();
 
-            foreach ($materialSaleItems as $index => $saleItem) {
-                $itemName = implode(' — ', array_filter([
-                    $saleItem->product_type,
-                    $saleItem->manufacturer,
-                    $saleItem->style,
-                    $saleItem->color_item_number,
-                ])) ?: 'Material';
+            $audit = [
+                'unstaged_by'    => auth()->id(),
+                'unstaged_at'    => now(),
+                'unstage_reason' => $reason ?: null,
+            ];
 
-                PickTicketItem::create([
-                    'pick_ticket_id'          => $pt->id,
-                    'inventory_allocation_id' => null,
-                    'sale_item_id'            => $saleItem->id,
-                    'item_name'               => $itemName,
-                    'unit'                    => $saleItem->unit ?? '',
-                    'quantity'                => self::effectiveQty($saleItem),
-                    'sort_order'              => $index,
-                ]);
+            if (! $hasStock) {
+                $pickTicket->update(['status' => 'cancelled'] + $audit);
+
+                return;
             }
 
-            return $pt;
+            $pickTicket->items()->whereNull('inventory_allocation_id')->delete();
+
+            $pickTicket->update([
+                'status'           => 'pending',
+                'requested_by'     => null,
+                'ready_at'         => null,
+                'picked_at'        => null,
+                'picked_by'        => null,
+                'staged_at'        => null,
+                'staged_by'        => null,
+                'staging_location' => null,
+                'fulfillment_type' => null,
+                'delivery_date'    => null,
+                'delivery_time'    => null,
+            ] + $audit);
         });
     }
 
@@ -395,6 +455,10 @@ class PickTicketService
         ?string $deliveryNotes = null,
         array $receiptSelections = [],
     ): ?PackingList {
+        if (! in_array($pickTicket->status, ['picked', 'staged', 'partially_delivered'], true)) {
+            throw new \InvalidArgumentException('The warehouse has to pick this ticket before its ' . strtolower($pickTicket->handoff_label) . ' can be recorded.');
+        }
+
         $pickTicket->loadMissing('items.saleItem');
 
         return DB::transaction(function () use ($pickTicket, $itemQtys, $receivedBy, $deliveryNotes, $receiptSelections) {
@@ -776,20 +840,35 @@ class PickTicketService
         });
     }
 
-    /**
-     * Mark the pick ticket as ready for pickup.
-     */
-    public function markReady(PickTicket $pickTicket): void
+    /** Warehouse: items pulled off the shelves. */
+    public function markPicked(PickTicket $pickTicket): void
     {
-        $pickTicket->update(['status' => 'ready', 'ready_at' => now()]);
+        if ($pickTicket->status !== 'ready') {
+            throw new \InvalidArgumentException('Only a ticket that is Ready to Pick can be marked picked.');
+        }
+
+        $pickTicket->update(['status' => 'picked', 'picked_at' => now(), 'picked_by' => auth()->id()]);
     }
 
     /**
-     * Mark the pick ticket as picked (collected from warehouse shelf).
+     * Warehouse: material set in a staging spot, waiting for the installer or the truck.
+     * From "Ready to Pick" this does both steps at once (picked and staged).
      */
-    public function markPicked(PickTicket $pickTicket): void
+    public function markStaged(PickTicket $pickTicket, ?string $location = null): void
     {
-        $pickTicket->update(['status' => 'picked', 'picked_at' => now()]);
+        if (! in_array($pickTicket->status, ['ready', 'picked'], true)) {
+            throw new \InvalidArgumentException('Only a ticket that is Ready to Pick or Picked can be staged.');
+        }
+
+        $now = now();
+        $pickTicket->update([
+            'status'           => 'staged',
+            'picked_at'        => $pickTicket->picked_at ?? $now,
+            'picked_by'        => $pickTicket->picked_by ?? auth()->id(),
+            'staged_at'        => $now,
+            'staged_by'        => auth()->id(),
+            'staging_location' => $location !== null && trim($location) !== '' ? trim($location) : null,
+        ]);
     }
 
     /**
@@ -899,44 +978,28 @@ class PickTicketService
     }
 
     /**
-     * Unstage a staged pick ticket.
-     * Records who unstaged it, when, and the reason. Sets status to cancelled
-     * so the work order can be re-staged if needed.
-     */
-    public function unstage(PickTicket $pickTicket, ?string $reason = null): void
-    {
-        $pickTicket->update([
-            'status'         => 'cancelled',
-            'unstaged_by'    => auth()->id(),
-            'unstaged_at'    => now(),
-            'unstage_reason' => $reason ?: null,
-        ]);
-    }
-
-    /**
      * Revert the pick ticket one step backwards in the status flow.
      *
-     * ready             → pending  (clears ready_at)
-     * picked            → ready    (clears picked_at)
-     * delivered         → picked | staged  (resets delivered_qty, clears delivered_at, un-releases allocations)
-     * partially_delivered → picked | staged  (resets delivered_qty, clears delivered_at)
-     * returned          → delivered (resets returned_qty, clears returned_at, re-releases allocations)
-     *
-     * For delivered / partially_delivered, the previous status is determined by
-     * whether the ticket ever passed through the picked state (picked_at is set).
-     * If not, it was staged — revert to staged.
+     * picked              → ready   (clears picked_at/by)
+     * staged              → picked  (clears staged_at/by and the staging location)
+     * delivered / partially_delivered / returned → staged | picked | ready, whichever
+     *   step the ticket last reached (resets delivered/returned qty, re-reserves stock)
+     * ready has no warehouse step to go back to — use cancelRequest().
      */
     public function revertStatus(PickTicket $pickTicket): void
     {
         DB::transaction(function () use ($pickTicket) {
             switch ($pickTicket->status) {
 
-                case 'ready':
-                    $pickTicket->update(['status' => 'pending', 'ready_at' => null]);
-                    break;
+                // 'ready' has no warehouse step to go back to: the admin cancels the
+                // request instead (cancelRequest()).
 
                 case 'picked':
-                    $pickTicket->update(['status' => 'ready', 'picked_at' => null]);
+                    $pickTicket->update(['status' => 'ready', 'picked_at' => null, 'picked_by' => null]);
+                    break;
+
+                case 'staged':
+                    $pickTicket->update(['status' => 'picked', 'staged_at' => null, 'staged_by' => null, 'staging_location' => null]);
                     break;
 
                 case 'delivered':
@@ -960,8 +1023,7 @@ class PickTicketService
                             ->update(['released_at' => null]);
                     }
 
-                    $previousStatus = $pickTicket->picked_at ? 'picked' : 'staged';
-                    $pickTicket->update(['status' => $previousStatus, 'delivered_at' => null]);
+                    $pickTicket->update(['status' => $this->statusBeforeHandoff($pickTicket), 'delivered_at' => null]);
 
                     // Revert any POs that were auto-transitioned to delivered
                     $this->revertPOsFromDelivered($pickTicket);
@@ -988,12 +1050,18 @@ class PickTicketService
                     }
 
                     $pickTicket->update([
-                        'status'       => 'ready',
+                        'status'       => $this->statusBeforeHandoff($pickTicket),
                         'delivered_at' => null,
                         'returned_at'  => null,
                     ]);
                     break;
             }
         });
+    }
+
+    /** Where a ticket goes back to when its pickup/delivery is undone. */
+    private function statusBeforeHandoff(PickTicket $pickTicket): string
+    {
+        return $pickTicket->staged_at ? 'staged' : ($pickTicket->picked_at ? 'picked' : 'ready');
     }
 }

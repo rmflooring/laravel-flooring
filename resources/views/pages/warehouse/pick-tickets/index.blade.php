@@ -31,7 +31,7 @@
                        class="rounded-md border-gray-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500 dark:bg-gray-800 dark:border-gray-600 dark:text-white">
                 <select name="status"
                         class="rounded-md border-gray-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500 dark:bg-gray-800 dark:border-gray-600 dark:text-white">
-                    <option value="">All statuses</option>
+                    <option value="">To do (requested)</option>
                     @foreach ($statuses as $value => $label)
                         <option value="{{ $value }}" @selected(request('status') === $value)>{{ $label }}</option>
                     @endforeach
@@ -39,7 +39,7 @@
                 <label class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer select-none px-1">
                     <input type="checkbox" name="show_delivered" value="1" @checked($showDelivered)
                            class="w-4 h-4 text-indigo-600 bg-gray-100 border-gray-300 rounded focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600">
-                    Show Delivered
+                    Show all (incl. Stock In &amp; finished)
                 </label>
                 <button type="submit"
                         class="inline-flex items-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700">
@@ -129,7 +129,7 @@
                                     {{ $pt->items->count() }} {{ Str::plural('item', $pt->items->count()) }}
                                 </td>
                                 <td class="px-4 py-3">
-                                    @include('pages.warehouse.pick-tickets._status-badge', ['status' => $pt->status])
+                                    @include('pages.warehouse.pick-tickets._status-badge', ['status' => $pt->status, 'fulfillment' => $pt->fulfillment_type])
                                 </td>
                                 <td class="px-4 py-3 text-sm text-gray-500 dark:text-gray-400">
                                     @php $installDate = $pt->delivery_date ?? $pt->workOrder?->scheduled_date; @endphp

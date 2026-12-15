@@ -209,15 +209,22 @@ class WorkOrderController extends Controller
         $sale->loadMissing(['sourceEstimate', 'opportunity.parentCustomer.contacts']);
         $workOrder->load(['installer', 'items.relatedMaterials.saleItem', 'items.saleItem.room', 'calendarEvent.externalLink', 'creator']);
 
-        // Load the active staging pick ticket for this WO (if any)
+        // This WO's current pick ticket, if any: a request (Ready to Pick onwards) wins
+        // over a Stock In ticket, since that's what the warehouse is working from.
         $stagingPickTicket = PickTicket::where('work_order_id', $workOrder->id)
             ->whereNotIn('status', ['cancelled'])
-            ->with(['items.saleItem.room', 'creator'])
+            ->orderByRaw("status = 'pending'")
+            ->latest('id')
+            ->with(['items.saleItem.room', 'creator', 'requestedBy', 'pickedBy', 'stagedBy'])
             ->first();
 
-        // Compute stock warnings for the stage modal (only when staging is possible)
+        // Request Pick is available until the warehouse has the job: no ticket yet, or
+        // only a Stock In ticket (stock arrived, nobody has asked for it).
+        $canRequestPick = ! $stagingPickTicket || $stagingPickTicket->status === 'pending';
+
+        // Compute stock warnings for the Request Pick modal (only when it's available)
         $materialWarnings = collect();
-        if (! $stagingPickTicket) {
+        if ($canRequestPick) {
             $materialSaleItems = $workOrder->items
                 ->flatMap(fn ($item) => $item->relatedMaterials)
                 ->map(fn ($mat) => $mat->saleItem)
@@ -266,7 +273,7 @@ class WorkOrderController extends Controller
             'work_auth', (string) ($sale->homeowner_name ?? $sale->customer_name), 'Work Authorization'
         );
 
-        return view('pages.work-orders.show', compact('sale', 'workOrder', 'stagingPickTicket', 'materialWarnings', 'emailSubject', 'emailBody', 'customerContacts', 'bills', 'billableQty', 'hasRemainingToBill', 'signatureEmailPreview'));
+        return view('pages.work-orders.show', compact('sale', 'workOrder', 'stagingPickTicket', 'canRequestPick', 'materialWarnings', 'emailSubject', 'emailBody', 'customerContacts', 'bills', 'billableQty', 'hasRemainingToBill', 'signatureEmailPreview'));
     }
 
     private function resolveEmailTemplate(WorkOrder $workOrder, Sale $sale): array
@@ -302,23 +309,14 @@ class WorkOrderController extends Controller
         ];
     }
 
-    // ── Stage Work Order — create a staging pick ticket ───────────
+    // ── Request Pick — ask the warehouse to pick this WO's materials ───────────
+    // (route name kept from when this was called "Stage Work Order")
     public function stagePickTicket(Request $request, Sale $sale, WorkOrder $workOrder, PickTicketService $service, SmsService $smsService): RedirectResponse
     {
         abort_if($workOrder->sale_id !== $sale->id, 404);
 
-        // Only one active staging PT per WO
-        $alreadyExists = PickTicket::where('work_order_id', $workOrder->id)
-            ->whereNotIn('status', ['cancelled'])
-            ->exists();
-
-        if ($alreadyExists) {
-            return back()->with('error', 'This work order already has an active staging pick ticket.');
-        }
-
         $workOrder->load('items.relatedMaterials.saleItem');
 
-        // Collect unique material sale items linked to this WO
         $materialSaleItems = $workOrder->items
             ->flatMap(fn ($item) => $item->relatedMaterials)
             ->map(fn ($mat) => $mat->saleItem)
@@ -327,30 +325,36 @@ class WorkOrderController extends Controller
             ->values();
 
         if ($materialSaleItems->isEmpty()) {
-            return back()->with('error', 'No materials are linked to this work order. Add material associations before staging.');
+            return back()->with('error', 'No materials are linked to this work order. Link materials to its labour lines first.');
         }
 
         $request->validate([
-            'staging_notes'   => ['nullable', 'string', 'max:2000'],
-            'fulfillment_type' => ['nullable', 'in:pickup,delivery'],
-            'delivery_date'   => ['nullable', 'date'],
-            'delivery_time'   => ['nullable', 'date_format:H:i'],
-            'sms_customer'    => ['nullable', 'boolean'],
+            'staging_notes'    => ['nullable', 'string', 'max:2000'],
+            'fulfillment_type' => ['required', 'in:pickup,delivery'],
+            'delivery_date'    => ['nullable', 'date'],
+            'delivery_time'    => ['nullable', 'date_format:H:i'],
+            'sms_customer'     => ['nullable', 'boolean'],
         ]);
 
-        // Same behaviour as staging from the sale page: fall back to the WO's install
+        // Same behaviour as requesting from the sale page: fall back to the WO's install
         // date, put deliveries on the warehouse calendar, optionally text the customer.
-        $pt = $service->createFromWorkOrder(
-            $workOrder,
-            $request->input('staging_notes'),
-            $request->input('fulfillment_type'),
-            $request->input('delivery_date') ?: $workOrder->scheduled_date?->format('Y-m-d'),
-            $request->input('delivery_time'),
-        );
+        try {
+            $pt = $service->requestPick(
+                $sale,
+                $workOrder,
+                $materialSaleItems->pluck('id')->all(),
+                $request->input('fulfillment_type'),
+                $request->input('staging_notes'),
+                $request->input('delivery_date') ?: $workOrder->scheduled_date?->format('Y-m-d'),
+                $request->input('delivery_time'),
+            );
+        } catch (\InvalidArgumentException $e) {
+            return back()->with('error', $e->getMessage());
+        }
 
         if ($pt->fulfillment_type === 'delivery' && $pt->delivery_date) {
             if (! $service->syncDeliveryCalendarEvent($pt)) {
-                session()->flash('warning', 'Pick ticket staged, but the delivery calendar event could not be created. Your Microsoft 365 connection may have expired.');
+                session()->flash('warning', 'Pick requested, but the delivery calendar event could not be created. Your Microsoft 365 connection may have expired.');
             }
         }
 
@@ -358,7 +362,7 @@ class WorkOrderController extends Controller
             $service->textCustomerAboutDelivery($pt, $sale, $smsService);
         }
 
-        return back()->with('success', 'Pick ticket ' . $pt->pt_number . ' staged for ' . ($pt->fulfillment_type_label ?? 'staging') . '.');
+        return back()->with('success', 'Pick ticket ' . $pt->pt_number . ' sent to the warehouse — Ready to Pick (' . strtolower($pt->fulfillment_type_label) . ').');
     }
 
     public function edit(Sale $sale, WorkOrder $workOrder)
@@ -669,18 +673,20 @@ class WorkOrderController extends Controller
     {
         abort_if($workOrder->sale_id !== $sale->id, 404);
 
+        // Anything the warehouse has acted on (picked, staged, handed off) blocks deletion
         $hasProcessedPickTicket = PickTicket::where('work_order_id', $workOrder->id)
-            ->whereNotIn('status', ['staged', 'cancelled'])
+            ->whereNotIn('status', ['pending', 'ready', 'cancelled'])
             ->exists();
 
         if ($hasProcessedPickTicket) {
             return back()->with('error', 'Work order ' . $workOrder->wo_number . ' cannot be permanently deleted — it has pick tickets that have been processed.');
         }
 
-        // Cancel any staged pick tickets first
+        // Cancel any open requests first (Stock In tickets stay — that stock is still the sale's)
         PickTicket::where('work_order_id', $workOrder->id)
-            ->whereIn('status', ['staged'])
-            ->update(['status' => 'cancelled']);
+            ->where('status', 'ready')
+            ->get()
+            ->each(fn (PickTicket $pt) => app(PickTicketService::class)->cancelRequest($pt, 'Work order deleted'));
 
         $this->cancelCalendarEvent($workOrder);
         $workOrder->forceDelete();

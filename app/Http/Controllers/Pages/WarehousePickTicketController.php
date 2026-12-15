@@ -23,7 +23,9 @@ class WarehousePickTicketController extends Controller
         $query = PickTicket::query()
             ->with(['sale', 'workOrder', 'items'])
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->status))
-            ->when(! $request->filled('status') && ! $showDelivered, fn ($q) => $q->where('status', '<>', 'delivered'))
+            // Default view is the warehouse to-do list: requested and not finished.
+            // Stock In (not requested yet), delivered etc. are reachable via the filters.
+            ->when(! $request->filled('status') && ! $showDelivered, fn ($q) => $q->whereIn('status', PickTicket::WAREHOUSE_STATUSES))
             ->when($request->filled('search'), function ($q) use ($request) {
                 $q->where('pt_number', 'like', '%' . $request->search . '%');
             });
@@ -42,11 +44,11 @@ class WarehousePickTicketController extends Controller
             // Default: status priority, then earliest install date, then oldest created_at
             $query->orderByRaw("
                 CASE status
-                    WHEN 'staged'              THEN 0
-                    WHEN 'pending'             THEN 1
-                    WHEN 'ready'               THEN 2
-                    WHEN 'picked'              THEN 3
-                    WHEN 'partially_delivered' THEN 4
+                    WHEN 'ready'               THEN 0
+                    WHEN 'picked'              THEN 1
+                    WHEN 'staged'              THEN 2
+                    WHEN 'partially_delivered' THEN 3
+                    WHEN 'pending'             THEN 4
                     WHEN 'delivered'           THEN 5
                     WHEN 'returned'            THEN 6
                     WHEN 'cancelled'           THEN 7
@@ -76,7 +78,7 @@ class WarehousePickTicketController extends Controller
 
         // Items from the sale that can still be added to this PT
         $availableSaleItems = collect();
-        if (in_array($pickTicket->status, ['staged', 'pending']) && $pickTicket->sale_id) {
+        if (in_array($pickTicket->status, ['pending', 'ready']) && $pickTicket->sale_id) {
             $existingSaleItemIds = $pickTicket->items->pluck('sale_item_id')->filter()->toArray();
             $availableSaleItems = SaleItem::whereHas('room', fn ($q) => $q->where('sale_id', $pickTicket->sale_id))
                 ->where('item_type', 'material')
@@ -143,22 +145,27 @@ class WarehousePickTicketController extends Controller
         return $pdf->stream('pick-ticket-' . $pickTicket->pt_number . '.pdf');
     }
 
+    /** Cancel a pick request (route name kept from when this was "Unstage"). */
     public function unstage(Request $request, PickTicket $pickTicket, PickTicketService $service): RedirectResponse
     {
-        abort_unless($pickTicket->status === 'staged', 422);
-
         $request->validate([
             'unstage_reason' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $service->unstage($pickTicket, $request->input('unstage_reason'));
+        try {
+            $service->cancelRequest($pickTicket, $request->input('unstage_reason'));
+        } catch (\InvalidArgumentException $e) {
+            return back()->with('error', $e->getMessage());
+        }
 
-        return back()->with('success', 'Pick ticket has been unstaged.');
+        return back()->with('success', $pickTicket->fresh()->status === 'pending'
+            ? 'Request cancelled. The received stock is back to Stock In, still reserved for this job.'
+            : 'Request cancelled.');
     }
 
     public function update(Request $request, PickTicket $pickTicket, PickTicketService $pickTickets): RedirectResponse
     {
-        abort_unless(in_array($pickTicket->status, ['staged', 'pending']), 422);
+        abort_unless(in_array($pickTicket->status, ['pending', 'ready']), 422);
 
         $data = $request->validate([
             'fulfillment_type' => ['nullable', 'in:pickup,delivery'],
@@ -184,7 +191,7 @@ class WarehousePickTicketController extends Controller
 
     public function addItems(Request $request, PickTicket $pickTicket): RedirectResponse
     {
-        abort_unless(in_array($pickTicket->status, ['staged', 'pending']), 422, 'Items can only be added when the pick ticket is staged or pending.');
+        abort_unless(in_array($pickTicket->status, ['pending', 'ready']), 422, 'Items can only be changed before the warehouse starts picking.');
 
         $request->validate([
             'sale_item_ids'   => ['required', 'array', 'min:1'],
@@ -241,7 +248,7 @@ class WarehousePickTicketController extends Controller
 
     public function updateItem(Request $request, PickTicket $pickTicket, PickTicketItem $item): RedirectResponse
     {
-        abort_unless(in_array($pickTicket->status, ['staged', 'pending']), 422);
+        abort_unless(in_array($pickTicket->status, ['pending', 'ready']), 422);
         abort_unless($item->pick_ticket_id === $pickTicket->id, 404);
 
         $data = $request->validate([
@@ -255,7 +262,7 @@ class WarehousePickTicketController extends Controller
 
     public function removeItem(PickTicket $pickTicket, PickTicketItem $item): RedirectResponse
     {
-        abort_unless(in_array($pickTicket->status, ['staged', 'pending']), 422);
+        abort_unless(in_array($pickTicket->status, ['pending', 'ready']), 422);
         abort_unless($item->pick_ticket_id === $pickTicket->id, 404);
 
         // Delete the allocation outright rather than stamping released_at — that flag
@@ -277,7 +284,8 @@ class WarehousePickTicketController extends Controller
     public function updateStatus(Request $request, PickTicket $pickTicket, PickTicketService $service): RedirectResponse
     {
         $request->validate([
-            'action'         => ['required', 'string', 'in:mark_ready,mark_picked,deliver,cancel,revert_status'],
+            'action'         => ['required', 'string', 'in:mark_picked,mark_staged,deliver,cancel,revert_status'],
+            'staging_location' => ['nullable', 'string', 'max:255'],
             'received_by'    => ['nullable', 'string', 'max:255'],
             'delivery_notes' => ['nullable', 'string', 'max:2000'],
             'items'          => ['nullable', 'array'],
@@ -288,8 +296,8 @@ class WarehousePickTicketController extends Controller
 
         try {
             $result = match ($request->action) {
-                'mark_ready'     => $service->markReady($pickTicket),
                 'mark_picked'    => $service->markPicked($pickTicket),
+                'mark_staged'    => $service->markStaged($pickTicket, $request->input('staging_location')),
                 'deliver'        => $service->deliver(
                                         $pickTicket,
                                         $request->input('items', []),

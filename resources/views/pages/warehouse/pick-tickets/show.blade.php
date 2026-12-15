@@ -35,18 +35,19 @@
                         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-6 py-4 dark:border-gray-700">
                             <div class="flex items-center gap-3">
                                 <span class="text-lg font-bold text-gray-900 dark:text-white">PT #{{ $pickTicket->pt_number }}</span>
-                                @include('pages.warehouse.pick-tickets._status-badge', ['status' => $pickTicket->status])
+                                @include('pages.warehouse.pick-tickets._status-badge', ['status' => $pickTicket->status, 'fulfillment' => $pickTicket->fulfillment_type])
                             </div>
 
                             {{-- Action buttons --}}
                             @php
                                 $revertLabel = match($pickTicket->status) {
-                                    'ready'               => 'Revert to Pending',
-                                    'picked'              => 'Revert to Ready',
-                                    'partially_delivered' => $pickTicket->picked_at ? 'Revert to Picked' : 'Revert to Staged',
-                                    'returned'            => 'Revert to Ready',
+                                    'picked'              => 'Undo Picked',
+                                    'staged'              => 'Undo Staged',
+                                    'partially_delivered', 'delivered', 'returned'
+                                                          => 'Undo ' . $pickTicket->handoff_label,
                                     default               => null,
                                 };
+                                $handoff = $pickTicket->handoff_label; // Pickup | Delivery
                             @endphp
                             <div class="flex flex-wrap gap-2">
                                 <a href="{{ route('pages.warehouse.pick-tickets.pdf', $pickTicket) }}"
@@ -54,7 +55,7 @@
                                    class="inline-flex items-center rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700">
                                     Print PDF
                                 </a>
-                                @if (in_array($pickTicket->status, ['staged', 'pending']))
+                                @if (in_array($pickTicket->status, ['pending', 'ready']))
                                     <button type="button"
                                             onclick="document.getElementById('pt-edit-modal').classList.remove('hidden')"
                                             class="inline-flex items-center rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700">
@@ -64,32 +65,17 @@
                                         Edit
                                     </button>
                                 @endif
-                                {{-- partially_delivered is handled with delivered below, so it also gets Create RFC and its packing lists --}}
-                                @if ($pickTicket->status === 'staged')
-                                    <button type="button"
-                                            onclick="document.getElementById('pt-deliver-modal').classList.remove('hidden')"
-                                            class="inline-flex items-center rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700">
-                                        Mark Delivered
-                                    </button>
-                                    <button type="button"
-                                            onclick="document.getElementById('pt-unstage-modal').classList.remove('hidden')"
-                                            class="inline-flex items-center rounded-md border border-red-300 px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 dark:border-red-700 dark:text-red-400 dark:hover:bg-red-900/20">
-                                        Unstage
-                                    </button>
-                                @elseif ($pickTicket->status === 'pending')
-                                    <form method="POST" action="{{ route('pages.warehouse.pick-tickets.update-status', $pickTicket) }}">
-                                        @csrf @method('PATCH')
-                                        <input type="hidden" name="action" value="mark_ready">
-                                        <button type="submit"
-                                                class="inline-flex items-center rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700">
-                                            Mark Ready
-                                        </button>
-                                    </form>
+
+                                @if ($pickTicket->status === 'pending')
+                                    {{-- Stock In: nothing for the warehouse to do until an admin requests it --}}
+                                    <span class="inline-flex items-center rounded-md bg-gray-100 px-3 py-1.5 text-sm text-gray-600 dark:bg-gray-700 dark:text-gray-300">
+                                        Stock in, not requested yet. Request it from the sale or work order.
+                                    </span>
                                     <form method="POST" action="{{ route('pages.warehouse.pick-tickets.update-status', $pickTicket) }}">
                                         @csrf @method('PATCH')
                                         <input type="hidden" name="action" value="cancel">
                                         <button type="submit"
-                                                onclick="return confirm('Cancel this pick ticket?')"
+                                                onclick="return confirm('Cancel this pick ticket? Its reserved stock goes back into general inventory.')"
                                                 class="inline-flex items-center rounded-md border border-red-300 px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50">
                                             Cancel
                                         </button>
@@ -103,18 +89,34 @@
                                             Mark Picked
                                         </button>
                                     </form>
+                                    <button type="button"
+                                            onclick="document.getElementById('pt-stage-modal').classList.remove('hidden')"
+                                            class="inline-flex items-center rounded-md border border-orange-400 px-3 py-1.5 text-sm font-medium text-orange-700 hover:bg-orange-50 dark:text-orange-400 dark:hover:bg-orange-900/20">
+                                        Picked &amp; Staged
+                                    </button>
                                 @elseif ($pickTicket->status === 'picked')
+                                    <button type="button"
+                                            onclick="document.getElementById('pt-stage-modal').classList.remove('hidden')"
+                                            class="inline-flex items-center rounded-md bg-orange-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-orange-700">
+                                        Mark Staged
+                                    </button>
+                                    <button type="button"
+                                            onclick="document.getElementById('pt-deliver-modal').classList.remove('hidden')"
+                                            class="inline-flex items-center rounded-md border border-green-500 px-3 py-1.5 text-sm font-medium text-green-700 hover:bg-green-50 dark:text-green-400 dark:hover:bg-green-900/20">
+                                        Record {{ $handoff }}
+                                    </button>
+                                @elseif ($pickTicket->status === 'staged')
                                     <button type="button"
                                             onclick="document.getElementById('pt-deliver-modal').classList.remove('hidden')"
                                             class="inline-flex items-center rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700">
-                                        Mark Delivered
+                                        Record {{ $handoff }}
                                     </button>
                                 @elseif (in_array($pickTicket->status, ['delivered', 'partially_delivered']))
                                     @if ($pickTicket->status === 'partially_delivered')
                                         <button type="button"
                                                 onclick="document.getElementById('pt-deliver-modal').classList.remove('hidden')"
                                                 class="inline-flex items-center rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700">
-                                            Record Delivery
+                                            Record {{ $handoff }}
                                         </button>
                                     @endif
                                     <a href="{{ route('pages.inventory.rfc.create', ['pt_id' => $pickTicket->id]) }}"
@@ -149,10 +151,19 @@
                                     @endforelse
                                 @endif
 
+                                {{-- Admin: cancel the request (before anything has left the building) --}}
+                                @if (in_array($pickTicket->status, \App\Models\PickTicket::REQUEST_OPEN_STATUSES))
+                                    <button type="button"
+                                            onclick="document.getElementById('pt-unstage-modal').classList.remove('hidden')"
+                                            class="inline-flex items-center rounded-md border border-red-300 px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 dark:border-red-700 dark:text-red-400 dark:hover:bg-red-900/20">
+                                        Cancel Request
+                                    </button>
+                                @endif
+
                                 {{-- Revert status --}}
                                 @if ($revertLabel)
                                     <form method="POST" action="{{ route('pages.warehouse.pick-tickets.update-status', $pickTicket) }}"
-                                          onsubmit="return confirm('{{ $revertLabel }}? This will undo the current status and reset any related data.')">
+                                          onsubmit="return confirm('{{ $revertLabel }}? This steps the ticket back one stage and resets that stage\'s data.')">
                                         @csrf @method('PATCH')
                                         <input type="hidden" name="action" value="revert_status">
                                         <button type="submit"
@@ -170,7 +181,7 @@
                         {{-- Items table --}}
                         @php
                             $hasReturns = $pickTicket->items->sum(fn($i) => (float) $i->returned_qty) > 0;
-                            $itemsEditable = in_array($pickTicket->status, ['staged', 'pending']);
+                            $itemsEditable = in_array($pickTicket->status, ['pending', 'ready']);
                         @endphp
                         <table class="min-w-full divide-y divide-gray-100 dark:divide-gray-700">
                             <thead>
@@ -281,7 +292,7 @@
                     </div>
 
                     {{-- Add Items section --}}
-                    @if (in_array($pickTicket->status, ['staged', 'pending']) && $availableSaleItems->isNotEmpty())
+                    @if (in_array($pickTicket->status, ['pending', 'ready']) && $availableSaleItems->isNotEmpty())
                     <div class="rounded-lg border border-blue-200 bg-white shadow-sm dark:border-blue-800 dark:bg-gray-800" id="add-items">
                         <div class="border-b border-blue-100 px-6 py-4 dark:border-blue-900/50">
                             <h3 class="text-sm font-semibold text-gray-900 dark:text-white">Add More Items</h3>
@@ -405,9 +416,15 @@
                                     </dd>
                                 </div>
                             @endif
+                            @if ($pickTicket->staging_location)
+                                <div class="flex justify-between">
+                                    <dt class="text-gray-500">Staged at</dt>
+                                    <dd class="font-medium text-orange-700 dark:text-orange-400 text-right">{{ $pickTicket->staging_location }}</dd>
+                                </div>
+                            @endif
                             @if ($pickTicket->delivery_date)
                                 <div class="flex justify-between">
-                                    <dt class="text-gray-500">Installation date</dt>
+                                    <dt class="text-gray-500">{{ $pickTicket->fulfillment_type === 'pickup' ? 'Pickup date' : 'Delivery date' }}</dt>
                                     <dd class="text-gray-700 dark:text-gray-300">
                                         {{ $pickTicket->delivery_date->format('M j, Y') }}
                                         @if ($pickTicket->delivery_time)
@@ -443,19 +460,43 @@
                             </li>
                             @if ($pickTicket->ready_at)
                                 <li class="flex justify-between gap-2">
-                                    <span class="text-gray-500 shrink-0">Ready</span>
-                                    <span class="text-gray-700 dark:text-gray-300 text-right">{{ $pickTicket->ready_at->format('M j, Y g:ia') }}</span>
+                                    <span class="text-gray-500 shrink-0">Requested</span>
+                                    <span class="text-gray-700 dark:text-gray-300 text-right">
+                                        {{ $pickTicket->ready_at->format('M j, Y g:ia') }}
+                                        @if ($pickTicket->requestedBy)
+                                            <span class="block text-xs text-gray-400">by {{ $pickTicket->requestedBy->name }}</span>
+                                        @endif
+                                    </span>
                                 </li>
                             @endif
                             @if ($pickTicket->picked_at)
                                 <li class="flex justify-between gap-2">
                                     <span class="text-gray-500 shrink-0">Picked</span>
-                                    <span class="text-gray-700 dark:text-gray-300 text-right">{{ $pickTicket->picked_at->format('M j, Y g:ia') }}</span>
+                                    <span class="text-gray-700 dark:text-gray-300 text-right">
+                                        {{ $pickTicket->picked_at->format('M j, Y g:ia') }}
+                                        @if ($pickTicket->pickedBy)
+                                            <span class="block text-xs text-gray-400">by {{ $pickTicket->pickedBy->name }}</span>
+                                        @endif
+                                    </span>
+                                </li>
+                            @endif
+                            @if ($pickTicket->staged_at)
+                                <li class="flex justify-between gap-2">
+                                    <span class="text-gray-500 shrink-0">Staged</span>
+                                    <span class="text-gray-700 dark:text-gray-300 text-right">
+                                        {{ $pickTicket->staged_at->format('M j, Y g:ia') }}
+                                        @if ($pickTicket->stagedBy)
+                                            <span class="block text-xs text-gray-400">by {{ $pickTicket->stagedBy->name }}</span>
+                                        @endif
+                                        @if ($pickTicket->staging_location)
+                                            <span class="block text-xs font-medium text-orange-700 dark:text-orange-400">at {{ $pickTicket->staging_location }}</span>
+                                        @endif
+                                    </span>
                                 </li>
                             @endif
                             @if ($pickTicket->delivered_at)
                                 <li class="flex justify-between gap-2">
-                                    <span class="text-gray-500 shrink-0">Delivered</span>
+                                    <span class="text-gray-500 shrink-0">{{ $pickTicket->fulfillment_type === 'pickup' ? 'Picked up' : 'Delivered' }}</span>
                                     <span class="text-gray-700 dark:text-gray-300 text-right">{{ $pickTicket->delivered_at->format('M j, Y g:ia') }}</span>
                                 </li>
                             @endif
@@ -467,7 +508,7 @@
                             @endif
                             @if ($pickTicket->unstaged_at)
                                 <li class="flex justify-between gap-2">
-                                    <span class="text-red-500 shrink-0">Unstaged</span>
+                                    <span class="text-red-500 shrink-0">Request cancelled</span>
                                     <span class="text-gray-700 dark:text-gray-300 text-right">
                                         {{ $pickTicket->unstaged_at->format('M j, Y g:ia') }}
                                         @if ($pickTicket->unstagedBy)
@@ -481,7 +522,7 @@
                         {{-- Staging notes --}}
                         @if ($pickTicket->staging_notes)
                             <div class="mt-3 border-t border-gray-100 pt-3 dark:border-gray-700">
-                                <p class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Staging notes</p>
+                                <p class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Notes for the warehouse</p>
                                 <p class="text-xs text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{{ $pickTicket->staging_notes }}</p>
                             </div>
                         @endif
@@ -489,7 +530,7 @@
                         {{-- Unstage reason --}}
                         @if ($pickTicket->unstage_reason)
                             <div class="mt-3 border-t border-red-100 pt-3 dark:border-red-900/30">
-                                <p class="text-xs font-medium text-red-500 mb-1">Unstage reason</p>
+                                <p class="text-xs font-medium text-red-500 mb-1">Why the request was cancelled</p>
                                 <p class="text-xs text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{{ $pickTicket->unstage_reason }}</p>
                             </div>
                         @endif
@@ -508,8 +549,8 @@
         <div class="w-full max-w-4xl rounded-lg bg-white shadow-xl dark:bg-gray-800">
             <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4 dark:border-gray-700">
                 <div>
-                    <h3 class="text-base font-semibold text-gray-900 dark:text-white">Record Delivery</h3>
-                    <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">Enter the quantity delivered for each item. Leave at 0 for items not delivered this trip.</p>
+                    <h3 class="text-base font-semibold text-gray-900 dark:text-white">Record {{ $pickTicket->handoff_label }}</h3>
+                    <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">Enter the quantity {{ $pickTicket->fulfillment_type === 'pickup' ? 'picked up' : 'delivered' }} for each item. Leave at 0 for items not going out this time.</p>
                 </div>
                 <button type="button" onclick="document.getElementById('pt-deliver-modal').classList.add('hidden')"
                         class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
@@ -651,12 +692,13 @@
     </div>
     @endif
 
-    {{-- Unstage Modal --}}
-    @if ($pickTicket->status === 'staged')
+    {{-- Cancel Request Modal --}}
+    @if (in_array($pickTicket->status, \App\Models\PickTicket::REQUEST_OPEN_STATUSES))
+    @php $hasStock = $pickTicket->items->whereNotNull('inventory_allocation_id')->isNotEmpty(); @endphp
     <div id="pt-unstage-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4">
         <div class="w-full max-w-md rounded-lg bg-white shadow-xl dark:bg-gray-800">
             <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4 dark:border-gray-700">
-                <h3 class="text-base font-semibold text-gray-900 dark:text-white">Unstage Pick Ticket</h3>
+                <h3 class="text-base font-semibold text-gray-900 dark:text-white">Cancel Request</h3>
                 <button type="button" onclick="document.getElementById('pt-unstage-modal').classList.add('hidden')"
                         class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
                     <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -668,43 +710,77 @@
                 @csrf
                 <div class="space-y-4 px-6 py-4">
                     <div class="rounded-md bg-gray-50 px-3 py-2.5 text-xs text-gray-600 dark:bg-gray-700/50 dark:text-gray-400 space-y-1">
+                        <div><span class="font-medium text-gray-700 dark:text-gray-300">PT #:</span> {{ $pickTicket->pt_number }} · {{ $pickTicket->status_label }}</div>
                         <div>
-                            <span class="font-medium text-gray-700 dark:text-gray-300">PT #:</span>
-                            {{ $pickTicket->pt_number }}
+                            <span class="font-medium text-gray-700 dark:text-gray-300">Requested by:</span>
+                            {{ $pickTicket->requestedBy?->name ?? $pickTicket->creator?->name ?? '—' }}
+                            @if ($pickTicket->ready_at) · {{ $pickTicket->ready_at->format('M j, Y g:i a') }} @endif
                         </div>
-                        <div>
-                            <span class="font-medium text-gray-700 dark:text-gray-300">Staged by:</span>
-                            {{ $pickTicket->creator?->name ?? '—' }}
-                            · {{ $pickTicket->created_at->format('M j, Y g:i a') }}
-                        </div>
-                        @if ($pickTicket->staging_notes)
-                            <div>
-                                <span class="font-medium text-gray-700 dark:text-gray-300">Staging notes:</span>
-                                {{ $pickTicket->staging_notes }}
-                            </div>
-                        @endif
                     </div>
+                    <p class="text-sm text-gray-600 dark:text-gray-300">
+                        @if ($hasStock)
+                            The warehouse stops working on it. Received stock goes back to <strong>Stock In</strong>, still reserved for this job, and can be requested again later.
+                        @else
+                            The warehouse stops working on it and the ticket is cancelled.
+                        @endif
+                        @if (in_array($pickTicket->status, ['picked', 'staged']))
+                            <span class="block mt-1 text-orange-700 dark:text-orange-400">It has already been {{ $pickTicket->status }}, so let the warehouse know to put it back.</span>
+                        @endif
+                    </p>
                     <div>
                         <label class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-                            Reason for unstaging <span class="text-gray-400 font-normal">(optional)</span>
+                            Reason <span class="text-gray-400 font-normal">(optional)</span>
                         </label>
                         <textarea name="unstage_reason" rows="3"
-                                  placeholder="e.g. Materials not ready. Rescheduling install."
+                                  placeholder="e.g. Install rescheduled."
                                   class="block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-red-500 focus:ring-red-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400"></textarea>
-                    </div>
-                    <div class="rounded-md bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-900/20 dark:text-red-400">
-                        Unstaged by: <strong>{{ auth()->user()->name }}</strong> · {{ now()->format('M j, Y') }}
                     </div>
                 </div>
                 <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4 dark:border-gray-700">
                     <button type="button"
                             onclick="document.getElementById('pt-unstage-modal').classList.add('hidden')"
                             class="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200">
-                        Cancel
+                        Keep Request
                     </button>
                     <button type="submit"
                             class="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700">
-                        Unstage Pick Ticket
+                        Cancel Request
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+    @endif
+
+    {{-- Stage Modal (Mark Staged, or Picked & Staged in one go) --}}
+    @if (in_array($pickTicket->status, ['ready', 'picked']))
+    <div id="pt-stage-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4">
+        <div class="w-full max-w-md rounded-lg bg-white shadow-xl dark:bg-gray-800">
+            <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4 dark:border-gray-700">
+                <h3 class="text-base font-semibold text-gray-900 dark:text-white">{{ $pickTicket->status === 'ready' ? 'Picked & Staged' : 'Mark Staged' }}</h3>
+                <button type="button" onclick="document.getElementById('pt-stage-modal').classList.add('hidden')"
+                        class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
+                    <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                    </svg>
+                </button>
+            </div>
+            <form method="POST" action="{{ route('pages.warehouse.pick-tickets.update-status', $pickTicket) }}">
+                @csrf @method('PATCH')
+                <input type="hidden" name="action" value="mark_staged">
+                <div class="space-y-3 px-6 py-4">
+                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Where is it staged? <span class="text-gray-400 font-normal">(optional)</span></label>
+                    <input type="text" name="staging_location" maxlength="255" placeholder="e.g. Bay 2, by the roll-up door"
+                           class="block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-orange-500 focus:ring-orange-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white">
+                    <p class="text-xs text-gray-500 dark:text-gray-400">Shows on the ticket so whoever hands it off knows where to find it.</p>
+                </div>
+                <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4 dark:border-gray-700">
+                    <button type="button" onclick="document.getElementById('pt-stage-modal').classList.add('hidden')"
+                            class="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200">
+                        Cancel
+                    </button>
+                    <button type="submit" class="rounded-lg bg-orange-600 px-4 py-2 text-sm font-medium text-white hover:bg-orange-700">
+                        Mark Staged
                     </button>
                 </div>
             </form>
@@ -713,7 +789,7 @@
     @endif
 
     {{-- Edit Pick Ticket Modal --}}
-    @if (in_array($pickTicket->status, ['staged', 'pending']))
+    @if (in_array($pickTicket->status, ['pending', 'ready']))
     <div id="pt-edit-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4">
         <div class="w-full max-w-md rounded-lg bg-white shadow-xl dark:bg-gray-800">
             <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4 dark:border-gray-700">

@@ -727,7 +727,7 @@
             </div>
             @endcan
 
-            {{-- Stage for Delivery / Pickup --}}
+            {{-- Delivery / Pickup: Request Pick sends materials to the warehouse --}}
             @can('edit work orders')
             @if ($materialSaleItems->isNotEmpty())
             @php
@@ -743,31 +743,20 @@
                 <div class="flex items-center justify-between px-5 py-4 border-b border-gray-200">
                     <div>
                         <h3 class="font-semibold text-gray-900">Delivery / Pickup</h3>
-                        <p class="text-xs text-gray-500 mt-0.5">Stage material items for warehouse fulfilment.</p>
+                        <p class="text-xs text-gray-500 mt-0.5">Request a pick to send materials to the warehouse to-do list. The warehouse then picks and stages them.</p>
                     </div>
                     @if ($stageableMaterialItems->isNotEmpty())
                         <button @click="showStageModal = true"
                                 class="inline-flex items-center px-3 py-1.5 text-sm font-medium text-white rounded-lg"
                                 style="background:#ea580c">
-                            Stage for Delivery / Pickup
+                            Request Pick
                         </button>
                     @endif
                 </div>
 
                 {{-- All pick tickets for this sale --}}
                 @if ($salePickTickets->isNotEmpty())
-                    @php
-                        $ptColors = [
-                            'staged'              => '#ea580c',
-                            'pending'             => '#6b7280',
-                            'ready'               => '#2563eb',
-                            'picked'              => '#7c3aed',
-                            'partially_delivered' => '#ca8a04',
-                            'delivered'           => '#16a34a',
-                            'returned'            => '#0891b2',
-                            'cancelled'           => '#9ca3af',
-                        ];
-                    @endphp
+
                     <table class="min-w-full divide-y divide-gray-100">
                         <thead class="bg-gray-50">
                             <tr>
@@ -783,7 +772,7 @@
                         <tbody class="divide-y divide-gray-100">
                             @foreach ($salePickTickets as $pt)
                                 @php
-                                    $ptColor     = $ptColors[$pt->status] ?? '#6b7280';
+                                    $ptColor     = $pt->status_color;
                                     $isTerminal  = in_array($pt->status, ['delivered', 'returned', 'cancelled']);
                                 @endphp
                                 <tr class="{{ $isTerminal ? 'opacity-60' : '' }} hover:bg-gray-50">
@@ -791,7 +780,7 @@
                                         {{ $pt->pt_number }}
                                     </td>
                                     <td class="px-5 py-3 text-sm text-gray-600">
-                                        {{ $pt->fulfillment_type_label ?? ($pt->work_order_id ? 'WO Stage' : '—') }}
+                                        {{ $pt->status === 'pending' ? '—' : ($pt->fulfillment_type_label ?? '—') }}
                                     </td>
                                     <td class="px-5 py-3 text-sm text-gray-600">
                                         @if ($pt->workOrder)
@@ -808,6 +797,11 @@
                                               style="background:{{ $ptColor }}">
                                             {{ $pt->status_label }}
                                         </span>
+                                        @if ($pt->status === 'pending')
+                                            <div class="mt-1 text-xs text-gray-500">Not requested yet</div>
+                                        @elseif ($pt->status === 'staged' && $pt->staging_location)
+                                            <div class="mt-1 text-xs text-gray-500">at {{ $pt->staging_location }}</div>
+                                        @endif
                                     </td>
                                     <td class="px-5 py-3 text-sm text-gray-400 italic">
                                         {{ $pt->staging_notes ?? '—' }}
@@ -821,30 +815,16 @@
                                                class="text-sm font-medium text-indigo-600 hover:text-indigo-800">
                                                 View →
                                             </a>
-                                            @if (!$isTerminal && is_null($pt->work_order_id))
-                                                @if ($pt->status === 'staged')
-                                                    <form method="POST"
-                                                          action="{{ route('pages.warehouse.pick-tickets.unstage', $pt) }}"
-                                                          onsubmit="return confirm('Unstage {{ $pt->pt_number }}?')">
-                                                        @csrf
-                                                        <button type="submit"
-                                                                class="text-sm font-medium text-red-600 hover:text-red-800">
-                                                            Unstage
-                                                        </button>
-                                                    </form>
-                                                @elseif (in_array($pt->status, ['pending', 'ready', 'picked']))
-                                                    <form method="POST"
-                                                          action="{{ route('pages.warehouse.pick-tickets.update-status', $pt) }}"
-                                                          onsubmit="return confirm('Cancel {{ $pt->pt_number }}?')">
-                                                        @csrf
-                                                        @method('PATCH')
-                                                        <input type="hidden" name="action" value="cancel">
-                                                        <button type="submit"
-                                                                class="text-sm font-medium text-red-600 hover:text-red-800">
-                                                            Cancel
-                                                        </button>
-                                                    </form>
-                                                @endif
+                                            @if (in_array($pt->status, \App\Models\PickTicket::REQUEST_OPEN_STATUSES))
+                                                <form method="POST"
+                                                      action="{{ route('pages.warehouse.pick-tickets.unstage', $pt) }}"
+                                                      onsubmit="return confirm('Cancel the pick request {{ $pt->pt_number }}? Any received stock goes back to Stock In for this job.')">
+                                                    @csrf
+                                                    <button type="submit"
+                                                            class="text-sm font-medium text-red-600 hover:text-red-800">
+                                                        Cancel Request
+                                                    </button>
+                                                </form>
                                             @endif
                                         </div>
                                     </td>
@@ -853,7 +833,7 @@
                         </tbody>
                     </table>
                 @else
-                    <div class="px-5 py-4 text-sm text-gray-400">No pick tickets yet. Use the button above to stage items.</div>
+                    <div class="px-5 py-4 text-sm text-gray-400">No pick tickets yet. Use Request Pick to send materials to the warehouse.</div>
                 @endif
 
                 {{-- Stage Modal --}}
@@ -864,7 +844,7 @@
                          class="bg-white rounded-xl shadow-2xl w-full max-w-lg mx-4 overflow-hidden">
 
                         <div class="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-                            <h3 class="text-base font-semibold text-gray-900">Stage for Delivery / Pickup</h3>
+                            <h3 class="text-base font-semibold text-gray-900">Request Pick</h3>
                             <button @click="showStageModal = false" class="text-gray-400 hover:text-gray-600">
                                 <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
                                     <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
@@ -957,7 +937,7 @@
 
                                 {{-- Item Selection --}}
                                 <div>
-                                    <label class="block text-sm font-medium text-gray-700 mb-2">Items to Stage</label>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">Items to Pick</label>
                                     <div class="border border-gray-200 rounded-lg divide-y divide-gray-100 max-h-60 overflow-y-auto">
                                         @foreach ($stageableMaterialItems as $item)
                                             @php
@@ -1000,7 +980,7 @@
                                 <button type="submit"
                                         class="px-4 py-2 text-sm font-medium text-white rounded-lg"
                                         style="background:#ea580c">
-                                    Stage Items
+                                    Send to Warehouse
                                 </button>
                             </div>
                         </form>
@@ -1506,7 +1486,7 @@
                             @foreach ($trashedWorkOrders as $two)
                                 @php
                                     $woBlocked = \App\Models\PickTicket::where('work_order_id', $two->id)
-                                        ->whereNotIn('status', ['staged', 'cancelled'])
+                                        ->whereNotIn('status', ['pending', 'ready', 'cancelled'])
                                         ->exists();
                                 @endphp
                                 <tr>

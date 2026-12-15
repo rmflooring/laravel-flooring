@@ -2,17 +2,7 @@
 <x-mobile-layout :title="'PT #' . $pickTicket->pt_number">
 
     @php
-        $statusColors = [
-            'pending'             => 'bg-gray-100 text-gray-700',
-            'ready'               => 'bg-blue-100 text-blue-800',
-            'picked'              => 'bg-indigo-100 text-indigo-800',
-            'staged'              => 'bg-purple-100 text-purple-800',
-            'partially_delivered' => 'bg-amber-100 text-amber-800',
-            'delivered'           => 'bg-green-100 text-green-800',
-            'returned'            => 'bg-orange-100 text-orange-800',
-            'cancelled'           => 'bg-red-100 text-red-800',
-        ];
-        $badgeClass = $statusColors[$pickTicket->status] ?? 'bg-gray-100 text-gray-700';
+        $badgeColor = $pickTicket->status_color;
     @endphp
 
     {{-- Flash --}}
@@ -48,7 +38,7 @@
                     @endif
                 @endif
             </div>
-            <span class="inline-flex shrink-0 items-center rounded-full px-3 py-1 text-xs font-semibold {{ $badgeClass }}">
+            <span class="inline-flex shrink-0 items-center rounded-full px-3 py-1 text-xs font-semibold text-white" style="background-color: {{ $badgeColor }}">
                 {{ $pickTicket->status_label }}
             </span>
         </div>
@@ -66,6 +56,23 @@
                 @if ($pickTicket->workOrder->scheduled_date)
                     <span class="text-gray-400">·</span>
                     <span class="text-gray-500 dark:text-gray-400 text-xs">{{ $pickTicket->workOrder->scheduled_date->format('M j') }}</span>
+                @endif
+            </div>
+        @endif
+
+        @if ($pickTicket->status !== 'pending' && $pickTicket->fulfillment_type)
+            <div class="mt-3 pt-3 border-t border-gray-100 dark:border-gray-700 space-y-1 text-sm">
+                <p class="font-semibold text-gray-900 dark:text-white">
+                    {{ $pickTicket->fulfillment_type === 'pickup' ? 'Installer pickup' : 'Delivery to site' }}
+                    @if ($pickTicket->delivery_date)
+                        · {{ $pickTicket->delivery_date->format('D M j') }}@if ($pickTicket->delivery_time) {{ \Carbon\Carbon::createFromFormat('H:i', $pickTicket->delivery_time)->format('g:i A') }}@endif
+                    @endif
+                </p>
+                @if ($pickTicket->staging_location)
+                    <p class="text-orange-700 dark:text-orange-400 font-medium">Staged at: {{ $pickTicket->staging_location }}</p>
+                @endif
+                @if ($pickTicket->staging_notes)
+                    <p class="rounded-lg bg-amber-50 px-2 py-1 text-xs text-amber-900 whitespace-pre-line dark:bg-amber-900/30 dark:text-amber-200"><span class="font-semibold">From the office:</span> {{ $pickTicket->staging_notes }}</p>
                 @endif
             </div>
         @endif
@@ -112,37 +119,50 @@
     </div>
 
     {{-- Actions --}}
-    @php $status = $pickTicket->status; @endphp
+    @php
+        $status  = $pickTicket->status;
+        $handoff = $pickTicket->handoff_label; // Pickup | Delivery
+    @endphp
 
-    {{-- Mark Ready --}}
     @if ($status === 'pending')
-        <form method="POST" action="{{ route('mobile.warehouse.pick-tickets.update-status', $pickTicket) }}">
-            @csrf @method('PATCH')
-            <input type="hidden" name="action" value="mark_ready">
-            <button type="submit"
-                    class="w-full py-3.5 rounded-2xl bg-blue-600 text-white font-semibold text-sm active:bg-blue-700">
-                Mark as Ready
-            </button>
-        </form>
+        <div class="rounded-xl border border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-800 px-4 py-3 text-sm text-gray-600 dark:text-gray-300">
+            Stock is in for this job, but nobody has requested it yet. Nothing to do until it shows as <strong>Ready to Pick</strong>.
+        </div>
     @endif
 
-    {{-- Mark Picked --}}
+    {{-- Ready to Pick → Picked, or Picked & Staged in one go --}}
     @if ($status === 'ready')
         <form method="POST" action="{{ route('mobile.warehouse.pick-tickets.update-status', $pickTicket) }}">
             @csrf @method('PATCH')
             <input type="hidden" name="action" value="mark_picked">
             <button type="submit"
-                    class="w-full py-3.5 rounded-2xl bg-indigo-600 text-white font-semibold text-sm active:bg-indigo-700">
-                Mark as Picked
+                    class="w-full py-3.5 rounded-2xl bg-purple-600 text-white font-semibold text-sm active:bg-purple-700">
+                Mark Picked
             </button>
         </form>
     @endif
 
-    {{-- Deliver --}}
+    {{-- Stage (from Picked, or Picked & Staged from Ready) --}}
+    @if (in_array($status, ['ready', 'picked']))
+        <form method="POST" action="{{ route('mobile.warehouse.pick-tickets.update-status', $pickTicket) }}"
+              class="rounded-xl border border-orange-200 bg-white dark:border-orange-800 dark:bg-gray-800 shadow-sm p-4 space-y-3">
+            @csrf @method('PATCH')
+            <input type="hidden" name="action" value="mark_staged">
+            <label class="block text-xs font-medium text-gray-600 dark:text-gray-400">Where is it staged? (optional)</label>
+            <input type="text" name="staging_location" maxlength="255" placeholder="e.g. Bay 2, by the roll-up door"
+                   class="w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700 px-3 py-2 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500">
+            <button type="submit"
+                    class="w-full py-3 rounded-xl {{ $status === 'picked' ? 'bg-orange-600 text-white active:bg-orange-700' : 'border border-orange-400 text-orange-700 dark:text-orange-400 active:bg-orange-50' }} font-semibold text-sm">
+                {{ $status === 'ready' ? 'Picked & Staged' : 'Mark Staged' }}
+            </button>
+        </form>
+    @endif
+
+    {{-- Record Pickup / Delivery --}}
     @if (in_array($status, ['picked', 'staged', 'partially_delivered']))
         <div class="rounded-xl border border-green-200 bg-white dark:border-green-800 dark:bg-gray-800 shadow-sm overflow-hidden">
             <div class="px-4 py-3 border-b border-green-100 dark:border-green-900/40 bg-green-50 dark:bg-green-900/20">
-                <p class="text-sm font-bold text-green-800 dark:text-green-300">Record Delivery</p>
+                <p class="text-sm font-bold text-green-800 dark:text-green-300">Record {{ $handoff }}</p>
             </div>
             <form method="POST" action="{{ route('mobile.warehouse.pick-tickets.update-status', $pickTicket) }}" class="p-4 space-y-3">
                 @csrf @method('PATCH')
@@ -176,7 +196,7 @@
                                value="{{ $remaining > 0 && !($needsReceipt && count($receiptOptions) === 0) ? rtrim(rtrim(number_format($remaining, 2), '0'), '.') : '' }}"
                                step="any" min="0" max="{{ $item->quantity }}"
                                {{ ($needsReceipt && count($receiptOptions) === 0) ? 'disabled' : '' }}
-                               placeholder="Qty delivered"
+                               placeholder="Qty going out"
                                class="w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700 px-3 py-2 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-green-500 disabled:opacity-50">
                     </div>
                 @endforeach
@@ -189,34 +209,21 @@
 
                 <button type="submit"
                         class="w-full py-3 rounded-xl bg-green-600 text-white font-semibold text-sm active:bg-green-700">
-                    Record Delivery
+                    Record {{ $handoff }}
                 </button>
             </form>
         </div>
     @endif
 
-    {{-- Cancel (pending or ready) --}}
-    @if (in_array($status, ['pending', 'ready', 'picked']))
+    {{-- Undo the last warehouse step (cancelling a request is the admin's call, on the desktop) --}}
+    @if (in_array($status, ['picked', 'staged', 'partially_delivered', 'delivered']))
         <form method="POST" action="{{ route('mobile.warehouse.pick-tickets.update-status', $pickTicket) }}"
-              onsubmit="return confirm('Cancel this pick ticket?')">
-            @csrf @method('PATCH')
-            <input type="hidden" name="action" value="cancel">
-            <button type="submit"
-                    class="w-full py-3 rounded-2xl border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 font-medium text-sm active:bg-red-50">
-                Cancel Pick Ticket
-            </button>
-        </form>
-    @endif
-
-    {{-- Revert status --}}
-    @if (in_array($status, ['ready', 'picked', 'delivered', 'partially_delivered']))
-        <form method="POST" action="{{ route('mobile.warehouse.pick-tickets.update-status', $pickTicket) }}"
-              onsubmit="return confirm('Revert this pick ticket one step back?')">
+              onsubmit="return confirm('Undo the last step on this pick ticket?')">
             @csrf @method('PATCH')
             <input type="hidden" name="action" value="revert_status">
             <button type="submit"
                     class="w-full py-3 rounded-2xl border border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 font-medium text-sm active:bg-gray-50">
-                Revert Status
+                Undo {{ match ($status) { 'picked' => 'Picked', 'staged' => 'Staged', default => $handoff } }}
             </button>
         </form>
     @endif

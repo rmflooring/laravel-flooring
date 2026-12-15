@@ -181,15 +181,15 @@ class SaleController extends Controller
         $salePickTickets = PickTicket::where('sale_id', $sale->id)
             ->with('workOrder')
             ->orderByRaw("CASE status
-                WHEN 'staged'              THEN 0
-                WHEN 'pending'             THEN 1
-                WHEN 'ready'               THEN 2
-                WHEN 'picked'              THEN 3
-                WHEN 'partially_delivered' THEN 4
-                WHEN 'delivered'           THEN 5
-                WHEN 'returned'            THEN 6
-                WHEN 'cancelled'           THEN 7
-                ELSE 8 END")
+                    WHEN 'ready'               THEN 0
+                    WHEN 'picked'              THEN 1
+                    WHEN 'staged'              THEN 2
+                    WHEN 'partially_delivered' THEN 3
+                    WHEN 'pending'             THEN 4
+                    WHEN 'delivered'           THEN 5
+                    WHEN 'returned'            THEN 6
+                    WHEN 'cancelled'           THEN 7
+                    ELSE 8 END")
             ->orderBy('id')
             ->get();
 
@@ -203,7 +203,7 @@ class SaleController extends Controller
         // WO-staged ticket covering only the underlayment hid the Stage button
         // entirely, leaving the laminate and transitions with no way to be staged.
         $coveredSaleItemIds = PickTicketItem::whereIn('sale_item_id', $materialSaleItems->pluck('id'))
-            ->whereHas('pickTicket', fn ($q) => $q->where('sale_id', $sale->id)->whereIn('status', PickTicket::ACTIVE_STATUSES))
+            ->whereHas('pickTicket', fn ($q) => $q->where('sale_id', $sale->id)->whereIn('status', PickTicket::WAREHOUSE_STATUSES))
             ->pluck('sale_item_id')
             ->unique();
         $stageableMaterialItems = $materialSaleItems->whereNotIn('id', $coveredSaleItemIds)->values();
@@ -354,7 +354,7 @@ class SaleController extends Controller
         // which items its modal offers, independent of $activePickTickets above (which
         // only describes the summary card, not staging eligibility).
         $coveredSaleItemIds = PickTicketItem::whereIn('sale_item_id', $materialSaleItems->pluck('id'))
-            ->whereHas('pickTicket', fn ($q) => $q->where('sale_id', $sale->id)->whereIn('status', PickTicket::ACTIVE_STATUSES))
+            ->whereHas('pickTicket', fn ($q) => $q->where('sale_id', $sale->id)->whereIn('status', PickTicket::WAREHOUSE_STATUSES))
             ->pluck('sale_item_id')
             ->unique();
         $stageableMaterialItems = $materialSaleItems->whereNotIn('id', $coveredSaleItemIds)->values();
@@ -905,51 +905,26 @@ public function stagePickTicket(Request $request, Sale $sale, PickTicketService 
         'sms_customer'     => ['nullable', 'boolean'],
     ]);
 
-    // Block only if one of the SELECTED materials is already on an active pick ticket
-    // (direct or WO-linked) — a WO-linked ticket covering some of the sale's materials
-    // must not block staging the rest. Previously blocked on "any active PT for the
-    // sale exists," which hid this entire action once a WO-staged ticket existed,
-    // even for materials that ticket never touched (Sale #78 id 81, 2026-10-05).
-    $alreadyCovered = PickTicketItem::whereIn('sale_item_id', $data['sale_item_ids'])
-        ->whereHas('pickTicket', fn ($q) => $q->where('sale_id', $sale->id)->whereIn('status', PickTicket::ACTIVE_STATUSES))
-        ->with('pickTicket')
-        ->get();
-
-    if ($alreadyCovered->isNotEmpty()) {
-        $ptNumbers = $alreadyCovered->pluck('pickTicket.pt_number')->unique()->implode(', ');
-        return back()->with('error', 'One or more selected items are already on an active pick ticket (' . $ptNumbers . ').');
-    }
-
-    // Verify all selected items are material items belonging to this sale
-    $validCount = SaleItem::whereIn('id', $data['sale_item_ids'])
-        ->whereHas('room', fn ($q) => $q->where('sale_id', $sale->id))
-        ->where('item_type', 'material')
-        ->count();
-
-    if ($validCount !== count($data['sale_item_ids'])) {
-        return back()->with('error', 'One or more selected items are invalid.');
-    }
-
     // Find the active WO for this sale so we can link it and fall back to its install date
     $workOrder = WorkOrder::where('sale_id', $sale->id)
         ->where('status', '<>', 'cancelled')
         ->orderBy('id')
         ->first();
 
-    $woDate = $workOrder?->scheduled_date?->format('Y-m-d');
-
-    $pt = $ptService->createFromSale(
-        $sale,
-        $data['sale_item_ids'],
-        $data['fulfillment_type'],
-        $data['staging_notes'] ?? null,
-        $data['delivery_date'] ?? $woDate,
-        $data['delivery_time'] ?? null,
-    );
-
-    // Link the WO if one exists
-    if ($workOrder) {
-        $pt->update(['work_order_id' => $workOrder->id]);
+    // Items already on an open request are refused by requestPick(); items sitting on a
+    // Stock In ticket are moved onto the new request.
+    try {
+        $pt = $ptService->requestPick(
+            $sale,
+            $workOrder,
+            $data['sale_item_ids'],
+            $data['fulfillment_type'],
+            $data['staging_notes'] ?? null,
+            $data['delivery_date'] ?? $workOrder?->scheduled_date?->format('Y-m-d'),
+            $data['delivery_time'] ?? null,
+        );
+    } catch (\InvalidArgumentException $e) {
+        return back()->with('error', $e->getMessage());
     }
 
     // Calendar sync — delivery only, date required. Shared with the pick ticket's
@@ -957,7 +932,7 @@ public function stagePickTicket(Request $request, Sale $sale, PickTicketService 
     // gets its fulfillment type set later goes through identical logic.
     if ($pt->fulfillment_type === 'delivery' && $pt->delivery_date) {
         if (! $ptService->syncDeliveryCalendarEvent($pt)) {
-            session()->flash('warning', 'Pick ticket staged, but the delivery calendar event could not be created. Your Microsoft 365 connection may have expired.');
+            session()->flash('warning', 'Pick requested, but the delivery calendar event could not be created. Your Microsoft 365 connection may have expired.');
         }
     }
 
@@ -966,7 +941,7 @@ public function stagePickTicket(Request $request, Sale $sale, PickTicketService 
         $ptService->textCustomerAboutDelivery($pt, $sale, $smsService);
     }
 
-    return back()->with('success', 'Pick ticket ' . $pt->pt_number . ' staged for ' . $pt->fulfillment_type_label . '.');
+    return back()->with('success', 'Pick ticket ' . $pt->pt_number . ' sent to the warehouse — Ready to Pick (' . strtolower($pt->fulfillment_type_label) . ').');
 }
 
 public function destroy(Sale $sale)

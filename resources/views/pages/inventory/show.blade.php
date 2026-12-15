@@ -183,6 +183,8 @@
                                                 'pending'   => 'bg-gray-100 text-gray-700',
                                                 'ready'     => 'bg-blue-100 text-blue-800',
                                                 'picked'    => 'bg-purple-100 text-purple-800',
+                                                'staged'    => 'bg-orange-100 text-orange-800',
+                                                'partially_delivered' => 'bg-yellow-100 text-yellow-800',
                                                 'delivered' => 'bg-green-100 text-green-800',
                                                 'returned'  => 'bg-amber-100 text-amber-800',
                                                 'cancelled' => 'bg-gray-100 text-gray-400',
@@ -241,7 +243,7 @@
                                             <td class="px-6 py-3 text-sm">
                                                 @if ($pt)
                                                     <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium {{ $ptColors[$pt->status] ?? 'bg-gray-100 text-gray-700' }}">
-                                                        {{ \App\Models\PickTicket::STATUS_LABELS[$pt->status] ?? ucfirst($pt->status) }}
+                                                        {{ $pt->status_label }}
                                                     </span>
                                                 @elseif ($allocation->released_at)
                                                     <span class="inline-flex items-center rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-medium text-green-800">Released</span>

@@ -107,7 +107,7 @@ class SaleStatusController extends Controller
         // offer an edit/delete action per allocation — added after a real incident
         // (2026-10-19, Sale #81) where a wrong "Assign from stock" quantity had no way
         // to be corrected short of a direct database fix. Only allocations whose pick
-        // ticket is still 'pending' or 'staged' (or has no pick ticket item at all) are
+        // ticket is still 'pending' (Stock In) or 'ready' (requested, not picked yet) — or has no pick ticket item at all — are
         // editable — matching the same status gate already used elsewhere for pick
         // ticket item changes (WarehousePickTicketController::update/addItems/removeItem).
         $allocationsBySaleItemId = \App\Models\InventoryAllocation::whereIn('sale_item_id', $saleItemIds)
@@ -125,7 +125,7 @@ class SaleStatusController extends Controller
                         'item_name'   => $alloc->inventoryReceipt->item_name ?? '',
                         'pt_number'   => $ptItem?->pickTicket?->pt_number,
                         'pt_status'   => $ptStatus,
-                        'editable'    => $ptStatus === null || in_array($ptStatus, ['pending', 'staged']),
+                        'editable'    => $ptStatus === null || in_array($ptStatus, ['pending', 'ready']),
                     ];
                 })->values();
             })

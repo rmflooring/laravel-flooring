@@ -5,7 +5,7 @@
     <div class="grid grid-cols-3 gap-2">
         <div class="rounded-xl border border-orange-200 bg-orange-50 dark:border-orange-800 dark:bg-orange-900/20 px-3 py-3 text-center">
             <p class="text-2xl font-bold text-orange-700 dark:text-orange-300">{{ $pendingPts }}</p>
-            <p class="text-xs text-orange-600 dark:text-orange-400 mt-0.5 leading-tight">Active Pick Tickets</p>
+            <p class="text-xs text-orange-600 dark:text-orange-400 mt-0.5 leading-tight">Pick Tickets To Do</p>
         </div>
         <div class="rounded-xl border border-blue-200 bg-blue-50 dark:border-blue-800 dark:bg-blue-900/20 px-3 py-3 text-center">
             <p class="text-2xl font-bold text-blue-700 dark:text-blue-300">{{ $draftRfcs }}</p>

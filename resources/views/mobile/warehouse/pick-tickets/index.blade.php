@@ -17,7 +17,7 @@
                    class="w-full pl-9 pr-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-orange-500">
         </div>
         <div class="flex gap-1.5 flex-wrap">
-            @foreach(['active' => 'Active', 'all' => 'All', 'pending' => 'Pending', 'ready' => 'Ready', 'picked' => 'Picked', 'staged' => 'Staged', 'delivered' => 'Delivered'] as $val => $label)
+            @foreach(['active' => 'To Do', 'ready' => 'Ready to Pick', 'picked' => 'Picked', 'staged' => 'Staged', 'delivered' => 'Done', 'pending' => 'Stock In', 'all' => 'All'] as $val => $label)
                 <button type="submit" name="status" value="{{ $val }}"
                         class="px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors
                                {{ $status === $val
@@ -39,30 +39,25 @@
     @else
         <div class="space-y-2">
             @foreach ($pickTickets as $pt)
-                @php
-                    $statusColors = [
-                        'pending'             => 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300',
-                        'ready'               => 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300',
-                        'picked'              => 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-300',
-                        'staged'              => 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300',
-                        'partially_delivered' => 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300',
-                        'delivered'           => 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300',
-                        'returned'            => 'bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-300',
-                        'cancelled'           => 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300',
-                    ];
-                    $badgeClass = $statusColors[$pt->status] ?? 'bg-gray-100 text-gray-700';
-                @endphp
+
                 <a href="{{ route('mobile.warehouse.pick-tickets.show', $pt) }}"
                    class="flex items-start gap-3 bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 px-4 py-3.5 shadow-sm active:bg-gray-50">
                     <div class="flex-1 min-w-0">
                         <div class="flex items-center gap-2 mb-0.5">
                             <span class="font-semibold text-sm text-gray-900 dark:text-white">PT #{{ $pt->pt_number }}</span>
-                            <span class="shrink-0 text-xs font-medium px-2 py-0.5 rounded-full {{ $badgeClass }}">
+                            <span class="shrink-0 text-xs font-medium px-2 py-0.5 rounded-full text-white" style="background-color: {{ $pt->status_color }}">
                                 {{ $pt->status_label }}
                             </span>
                         </div>
                         @if ($pt->sale)
-                            <p class="text-xs text-gray-500 dark:text-gray-400">Sale #{{ $pt->sale->sale_number }}</p>
+                            <p class="text-xs text-gray-500 dark:text-gray-400">Sale #{{ $pt->sale->sale_number }}@if ($pt->sale->job_name) · {{ $pt->sale->job_name }}@endif</p>
+                        @endif
+                        @if ($pt->fulfillment_type && $pt->status !== 'pending')
+                            <p class="text-xs font-medium text-gray-700 dark:text-gray-300 mt-0.5">
+                                {{ $pt->fulfillment_type === 'pickup' ? 'Pickup' : 'Delivery' }}
+                                @if ($pt->delivery_date) · {{ $pt->delivery_date->format('D M j') }}@endif
+                                @if ($pt->staging_location) · <span class="text-orange-700 dark:text-orange-400">{{ $pt->staging_location }}</span>@endif
+                            </p>
                         @endif
                         <div class="flex items-center gap-3 mt-1">
                             @if ($pt->workOrder)

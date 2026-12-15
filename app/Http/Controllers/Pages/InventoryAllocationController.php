@@ -105,7 +105,7 @@ class InventoryAllocationController extends Controller
         $ptItem   = PickTicketItem::where('inventory_allocation_id', $allocation->id)->with('pickTicket')->first();
         $ptStatus = $ptItem?->pickTicket?->status;
         abort_unless(
-            $ptStatus === null || in_array($ptStatus, ['pending', 'staged']),
+            $ptStatus === null || in_array($ptStatus, ['pending', 'ready']),
             422,
             'This allocation can no longer be edited — its pick ticket has already progressed.'
         );
@@ -152,7 +152,7 @@ class InventoryAllocationController extends Controller
         $ptItem   = PickTicketItem::where('inventory_allocation_id', $allocation->id)->with('pickTicket')->first();
         $ptStatus = $ptItem?->pickTicket?->status;
         abort_unless(
-            $ptStatus === null || in_array($ptStatus, ['pending', 'staged']),
+            $ptStatus === null || in_array($ptStatus, ['pending', 'ready']),
             422,
             'This allocation can no longer be removed — its pick ticket has already progressed.'
         );

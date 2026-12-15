@@ -391,6 +391,8 @@ Matches PO style (DejaVu Sans, `#1d4ed8` blue):
 
 ## WO Staging / Pick Tickets (sessions 14–15, 2026-03-16)
 
+> **Superseded 2026-12-15:** the admin step is now **Request Pick** (creates a `ready` "Ready to Pick" ticket on the warehouse to-do list and sends a push alert). "Staged" now means the warehouse picked the job and set it aside, with a free-text staging location. "Unstage" became **Cancel Request** (received stock goes back to Stock In). The full flow is in `Context/context_warehouse_pick_tickets.md` → "Flow (redesigned 2026-12-15)". The notes below describe the old version.
+
 Full pick ticket details in `Context/context_warehouse_pick_tickets.md`.
 
 A Work Order can be **staged** — creating a `staged` PickTicket from the WO show page.

@@ -2724,7 +2724,7 @@
     </div>
 @endcan
 
-{{-- Stage for Delivery / Pickup --}}
+{{-- Delivery / Pickup: Request Pick sends materials to the warehouse --}}
 @can('edit work orders')
 @if ($materialSaleItems->isNotEmpty())
 <div x-data="{ showStageModal: false, fulfillmentType: 'delivery' }" class="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
@@ -2733,31 +2733,22 @@
         <div class="flex items-center justify-between px-5 py-4 border-b border-gray-200">
             <div>
                 <h2 class="text-base font-semibold text-gray-900">Delivery / Pickup</h2>
-                <p class="text-xs text-gray-500 mt-0.5">Stage material items for warehouse fulfilment.</p>
+                <p class="text-xs text-gray-500 mt-0.5">Request a pick to send materials to the warehouse to-do list. The warehouse then picks and stages them.</p>
             </div>
             @if ($stageableMaterialItems->isNotEmpty())
                 <button @click="showStageModal = true"
                         class="inline-flex items-center px-3 py-1.5 text-sm font-medium text-white rounded-lg"
                         style="background:#ea580c">
-                    Stage for Delivery / Pickup
+                    Request Pick
                 </button>
             @endif
         </div>
 
         {{-- Active pick tickets (direct and work-order-linked) --}}
-        @php
-            $ptColors = [
-                'staged'              => '#ea580c',
-                'pending'             => '#6b7280',
-                'ready'               => '#2563eb',
-                'picked'              => '#7c3aed',
-                'partially_delivered' => '#ca8a04',
-            ];
-        @endphp
         @forelse ($activePickTickets as $pt)
             @php
-                $ptColor = $ptColors[$pt->status] ?? '#6b7280';
-                $ftLabel = $pt->fulfillment_type_label ?? null;
+                $ptColor = $pt->status_color;
+                $ftLabel = $pt->status === 'pending' ? 'not requested yet' : ($pt->fulfillment_type_label ?? null);
             @endphp
             <div class="px-5 py-4 flex items-center justify-between gap-4 {{ $loop->first ? '' : 'border-t border-gray-100' }}">
                 <div class="min-w-0">
@@ -2772,6 +2763,9 @@
                         @endif
                         @if ($pt->workOrder)
                             <span class="text-sm text-gray-500">· Work order {{ $pt->workOrder->wo_number }}</span>
+                        @endif
+                        @if ($pt->status === 'staged' && $pt->staging_location)
+                            <span class="text-sm text-gray-500">· at {{ $pt->staging_location }}</span>
                         @endif
                         @if ($pt->staging_notes)
                             <span class="text-sm text-gray-400 italic">· {{ $pt->staging_notes }}</span>
@@ -2788,33 +2782,21 @@
                        class="inline-flex items-center px-3 py-1.5 text-sm font-medium text-white bg-gray-700 rounded-lg hover:bg-gray-800">
                         View Pick Ticket
                     </a>
-                    @if ($pt->status === 'staged')
+                    @if (in_array($pt->status, \App\Models\PickTicket::REQUEST_OPEN_STATUSES))
                         <form method="POST"
                               action="{{ route('pages.warehouse.pick-tickets.unstage', $pt) }}"
-                              onsubmit="return confirm('Unstage pick ticket {{ $pt->pt_number }}? Its items can then be re-staged.')">
+                              onsubmit="return confirm('Cancel the pick request {{ $pt->pt_number }}? Any received stock goes back to Stock In for this job.')">
                             @csrf
                             <button type="submit"
                                     class="inline-flex items-center px-3 py-1.5 text-sm font-medium text-white bg-red-600 rounded-lg hover:bg-red-700">
-                                Unstage
-                            </button>
-                        </form>
-                    @elseif (in_array($pt->status, ['pending', 'ready', 'picked']))
-                        <form method="POST"
-                              action="{{ route('pages.warehouse.pick-tickets.update-status', $pt) }}"
-                              onsubmit="return confirm('Cancel pick ticket {{ $pt->pt_number }}? Its items can then be re-staged.')">
-                            @csrf
-                            @method('PATCH')
-                            <input type="hidden" name="action" value="cancel">
-                            <button type="submit"
-                                    class="inline-flex items-center px-3 py-1.5 text-sm font-medium text-white bg-red-600 rounded-lg hover:bg-red-700">
-                                Cancel PT
+                                Cancel Request
                             </button>
                         </form>
                     @endif
                 </div>
             </div>
         @empty
-            <div class="px-5 py-4 text-sm text-gray-400">No active pick ticket. Use the button above to stage items.</div>
+            <div class="px-5 py-4 text-sm text-gray-400">No active pick ticket. Use Request Pick to send materials to the warehouse.</div>
         @endforelse
 
         {{-- Stage Modal --}}
@@ -2825,7 +2807,7 @@
                  class="bg-white rounded-xl shadow-2xl w-full max-w-lg mx-4 overflow-hidden">
 
                 <div class="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-                    <h3 class="text-base font-semibold text-gray-900">Stage for Delivery / Pickup</h3>
+                    <h3 class="text-base font-semibold text-gray-900">Request Pick</h3>
                     <button @click="showStageModal = false" class="text-gray-400 hover:text-gray-600">
                         <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
@@ -2891,7 +2873,7 @@
 
                         {{-- Item Selection --}}
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-2">Items to Stage</label>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">Items to Pick</label>
                             <div class="border border-gray-200 rounded-lg divide-y divide-gray-100 max-h-60 overflow-y-auto">
                                 @foreach ($stageableMaterialItems as $item)
                                     @php
@@ -2934,7 +2916,7 @@
                         <button type="submit"
                                 class="px-4 py-2 text-sm font-medium text-white rounded-lg"
                                 style="background:#ea580c">
-                            Stage Items
+                            Send to Warehouse
                         </button>
                     </div>
                 </form>

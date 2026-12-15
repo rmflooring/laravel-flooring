@@ -383,10 +383,10 @@
 
                 <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4 dark:border-gray-700">
                     <div>
-                        <h2 class="text-base font-semibold text-gray-900 dark:text-white">Material Staging</h2>
-                        <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">Stage materials for warehouse pick-up or delivery to site.</p>
+                        <h2 class="text-base font-semibold text-gray-900 dark:text-white">Materials / Pick Ticket</h2>
+                        <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">Request a pick to put this job's materials on the warehouse to-do list. The warehouse picks and stages them for pickup or delivery.</p>
                     </div>
-                    @if (!$stagingPickTicket)
+                    @if ($canRequestPick)
                         @can('edit work orders')
                         <button type="button"
                                 onclick="document.getElementById('stage-modal').classList.remove('hidden')"
@@ -394,7 +394,7 @@
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/>
                             </svg>
-                            Stage Work Order
+                            Request Pick
                         </button>
                         @endcan
                     @endif
@@ -402,23 +402,21 @@
 
                 @if ($stagingPickTicket)
                     @php
-                        $ptStatusColors = [
-                            'staged'    => 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-300',
-                            'delivered' => 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300',
-                            'cancelled' => 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300',
-                        ];
-                        $ptStatusColor = $ptStatusColors[$stagingPickTicket->status] ?? 'bg-gray-100 text-gray-700';
-                        $ptLabel = \App\Models\PickTicket::STATUS_LABELS[$stagingPickTicket->status] ?? ucfirst($stagingPickTicket->status);
+                        $pt = $stagingPickTicket;
                     @endphp
 
                     {{-- PT header row --}}
                     <div class="flex flex-wrap items-center justify-between gap-3 px-6 py-3 border-b border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/30">
                         <div class="flex items-center gap-3">
                             <span class="font-semibold text-sm text-gray-900 dark:text-white">PT #{{ $stagingPickTicket->pt_number }}</span>
-                            <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium {{ $ptStatusColor }}">
-                                {{ $ptLabel }}
+                            <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium text-white" style="background-color: {{ $pt->status_color }}">
+                                {{ $pt->status_label }}
                             </span>
-                            <span class="text-xs text-gray-400 dark:text-gray-500">Created {{ $stagingPickTicket->created_at->format('M j, Y') }}</span>
+                            @if ($pt->status === 'pending')
+                                <span class="text-xs text-gray-500 dark:text-gray-400">Stock in, not requested yet</span>
+                            @elseif ($pt->status === 'staged' && $pt->staging_location)
+                                <span class="text-xs font-medium text-orange-700 dark:text-orange-400">Staged at {{ $pt->staging_location }}</span>
+                            @endif
                         </div>
                         <div class="flex items-center gap-2">
                             @if (Route::has('pages.warehouse.pick-tickets.show'))
@@ -427,24 +425,24 @@
                                     View full ticket →
                                 </a>
                             @endif
-                            @if (in_array($stagingPickTicket->status, ['staged', 'partially_delivered']))
-                                @can('edit work orders')
-                                <a href="{{ route('pages.warehouse.pick-tickets.show', $stagingPickTicket) }}"
-                                   class="inline-flex items-center gap-1 rounded-lg bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700 focus:outline-none focus:ring-4 focus:ring-green-300">
-                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                        <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
-                                    </svg>
-                                    Record Delivery
-                                </a>
-                                @if ($stagingPickTicket->status === 'staged')
-                                <button type="button"
-                                        onclick="document.getElementById('wo-unstage-modal').classList.remove('hidden')"
-                                        class="inline-flex items-center gap-1 rounded-lg border border-red-300 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 dark:border-red-700 dark:text-red-400 dark:hover:bg-red-900/20">
-                                    Unstage
-                                </button>
+                            @can('edit work orders')
+                                @if (in_array($pt->status, ['picked', 'staged', 'partially_delivered']))
+                                    <a href="{{ route('pages.warehouse.pick-tickets.show', $pt) }}"
+                                       class="inline-flex items-center gap-1 rounded-lg bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700 focus:outline-none focus:ring-4 focus:ring-green-300">
+                                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
+                                        </svg>
+                                        Record {{ $pt->handoff_label }}
+                                    </a>
                                 @endif
-                                @endcan
-                            @endif
+                                @if (in_array($pt->status, \App\Models\PickTicket::REQUEST_OPEN_STATUSES))
+                                    <button type="button"
+                                            onclick="document.getElementById('wo-unstage-modal').classList.remove('hidden')"
+                                            class="inline-flex items-center gap-1 rounded-lg border border-red-300 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 dark:border-red-700 dark:text-red-400 dark:hover:bg-red-900/20">
+                                        Cancel Request
+                                    </button>
+                                @endif
+                            @endcan
                         </div>
                     </div>
 
@@ -505,12 +503,31 @@
 
                     {{-- Staging meta bar --}}
                     <div class="flex flex-wrap items-start gap-x-6 gap-y-1 px-6 py-2.5 bg-orange-50 dark:bg-orange-900/10 border-b border-orange-100 dark:border-orange-900/30 text-xs text-gray-600 dark:text-gray-400">
-                        <span>
-                            <span class="font-medium text-gray-700 dark:text-gray-300">Staged by:</span>
-                            {{ $stagingPickTicket->creator?->name ?? '—' }}
-                            · {{ $stagingPickTicket->created_at->format('M j, Y g:i a') }}
-                        </span>
-                        @if ($stagingPickTicket->fulfillment_type)
+                        @if ($pt->ready_at && $pt->status !== 'pending')
+                            <span>
+                                <span class="font-medium text-gray-700 dark:text-gray-300">Requested by:</span>
+                                {{ $pt->requestedBy?->name ?? $pt->creator?->name ?? '—' }}
+                                · {{ $pt->ready_at->format('M j, Y g:i a') }}
+                            </span>
+                        @else
+                            <span>
+                                <span class="font-medium text-gray-700 dark:text-gray-300">Stock received:</span>
+                                {{ $pt->created_at->format('M j, Y') }}
+                            </span>
+                        @endif
+                        @if ($pt->picked_at)
+                            <span>
+                                <span class="font-medium text-gray-700 dark:text-gray-300">Picked:</span>
+                                {{ $pt->pickedBy?->name ?? '—' }} · {{ $pt->picked_at->format('M j g:i a') }}
+                            </span>
+                        @endif
+                        @if ($pt->staged_at)
+                            <span>
+                                <span class="font-medium text-gray-700 dark:text-gray-300">Staged:</span>
+                                {{ $pt->stagedBy?->name ?? '—' }} · {{ $pt->staged_at->format('M j g:i a') }}
+                            </span>
+                        @endif
+                        @if ($pt->fulfillment_type && $pt->status !== 'pending')
                             <span>
                                 <span class="font-medium text-gray-700 dark:text-gray-300">Type:</span>
                                 {{ $stagingPickTicket->fulfillment_type === 'pickup' ? 'Installer Pickup' : 'Deliver on Site' }}
@@ -558,9 +575,9 @@
 
                 @else
                     <div class="px-6 py-8 text-center text-sm text-gray-400 dark:text-gray-500">
-                        No staging pick ticket yet.
+                        No pick ticket yet.
                         @can('edit work orders')
-                            Click <strong>Stage Work Order</strong> above to create one.
+                            Click <strong>Request Pick</strong> above to send this job's materials to the warehouse.
                         @endcan
                     </div>
                 @endif
@@ -570,11 +587,11 @@
         </div>
     </div>
 
-    {{-- Stage Work Order Modal --}}
+    {{-- Request Pick Modal --}}
     <div id="stage-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4">
         <div class="w-full max-w-md rounded-lg bg-white shadow-xl dark:bg-gray-800">
             <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4 dark:border-gray-700">
-                <h3 class="text-base font-semibold text-gray-900 dark:text-white">Stage Work Order</h3>
+                <h3 class="text-base font-semibold text-gray-900 dark:text-white">Request Pick</h3>
                 <button type="button" onclick="document.getElementById('stage-modal').classList.add('hidden')"
                         class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
                     <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -587,7 +604,7 @@
                 @csrf
                 <div class="space-y-4 px-6 py-4">
                     <p class="text-sm text-gray-500 dark:text-gray-400">
-                        A staging pick ticket will be created for the materials linked to this work order.
+                        The materials linked to this work order go on the warehouse to-do list as <strong>Ready to Pick</strong>, and the warehouse gets a phone alert.
                         Optionally add notes for the warehouse team.
                     </p>
 
@@ -684,7 +701,7 @@
                     @endif
 
                     <div class="rounded-md bg-orange-50 px-3 py-2 text-xs text-orange-700 dark:bg-orange-900/20 dark:text-orange-300">
-                        Staged by: <strong>{{ auth()->user()->name }}</strong> · {{ now()->format('M j, Y') }}
+                        Requested by: <strong>{{ auth()->user()->name }}</strong> · {{ now()->format('M j, Y') }}
                     </div>
                 </div>
                 <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4 dark:border-gray-700">
@@ -698,19 +715,19 @@
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/>
                         </svg>
-                        Stage Work Order
+                        Send to Warehouse
                     </button>
                 </div>
             </form>
         </div>
     </div>
 
-    {{-- Unstage Pick Ticket Modal (from WO page) --}}
-    @if ($stagingPickTicket && $stagingPickTicket->status === 'staged')
+    {{-- Cancel Request Modal (from WO page) --}}
+    @if ($stagingPickTicket && in_array($stagingPickTicket->status, \App\Models\PickTicket::REQUEST_OPEN_STATUSES))
     <div id="wo-unstage-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4">
         <div class="w-full max-w-md rounded-lg bg-white shadow-xl dark:bg-gray-800">
             <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4 dark:border-gray-700">
-                <h3 class="text-base font-semibold text-gray-900 dark:text-white">Unstage Pick Ticket</h3>
+                <h3 class="text-base font-semibold text-gray-900 dark:text-white">Cancel Request</h3>
                 <button type="button" onclick="document.getElementById('wo-unstage-modal').classList.add('hidden')"
                         class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
                     <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -721,44 +738,31 @@
             <form method="POST" action="{{ route('pages.warehouse.pick-tickets.unstage', $stagingPickTicket) }}">
                 @csrf
                 <div class="space-y-4 px-6 py-4">
-                    <div class="rounded-md bg-gray-50 px-3 py-2.5 text-xs text-gray-600 dark:bg-gray-700/50 dark:text-gray-400 space-y-1">
-                        <div>
-                            <span class="font-medium text-gray-700 dark:text-gray-300">PT #:</span>
-                            {{ $stagingPickTicket->pt_number }}
-                        </div>
-                        <div>
-                            <span class="font-medium text-gray-700 dark:text-gray-300">Staged by:</span>
-                            {{ $stagingPickTicket->creator?->name ?? '—' }}
-                            · {{ $stagingPickTicket->created_at->format('M j, Y g:i a') }}
-                        </div>
-                        @if ($stagingPickTicket->staging_notes)
-                            <div>
-                                <span class="font-medium text-gray-700 dark:text-gray-300">Staging notes:</span>
-                                {{ $stagingPickTicket->staging_notes }}
-                            </div>
+                    <p class="text-sm text-gray-600 dark:text-gray-300">
+                        PT #{{ $stagingPickTicket->pt_number }} ({{ $stagingPickTicket->status_label }}) comes off the warehouse to-do list.
+                        Any received stock goes back to <strong>Stock In</strong>, still reserved for this job, and can be requested again.
+                        @if (in_array($stagingPickTicket->status, ['picked', 'staged']))
+                            <span class="block mt-1 text-orange-700 dark:text-orange-400">It has already been {{ $stagingPickTicket->status }}, so let the warehouse know to put it back.</span>
                         @endif
-                    </div>
+                    </p>
                     <div>
                         <label class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-                            Reason for unstaging <span class="text-gray-400 font-normal">(optional)</span>
+                            Reason <span class="text-gray-400 font-normal">(optional)</span>
                         </label>
                         <textarea name="unstage_reason" rows="3"
-                                  placeholder="e.g. Materials not yet available. Rescheduling install date."
+                                  placeholder="e.g. Install rescheduled."
                                   class="block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-red-500 focus:ring-red-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400"></textarea>
-                    </div>
-                    <div class="rounded-md bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-900/20 dark:text-red-400">
-                        Unstaged by: <strong>{{ auth()->user()->name }}</strong> · {{ now()->format('M j, Y') }}
                     </div>
                 </div>
                 <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4 dark:border-gray-700">
                     <button type="button"
                             onclick="document.getElementById('wo-unstage-modal').classList.add('hidden')"
                             class="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200">
-                        Cancel
+                        Keep Request
                     </button>
                     <button type="submit"
                             class="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700">
-                        Unstage
+                        Cancel Request
                     </button>
                 </div>
             </form>

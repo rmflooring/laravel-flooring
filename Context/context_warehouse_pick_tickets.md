@@ -1,5 +1,5 @@
 # Warehouse / Inventory / Pick Tickets — Dev Context
-Updated: 2026-03-16 (session 16)
+Updated: 2026-12-15 (Request Pick → Pick → Stage flow)
 
 ---
 
@@ -12,8 +12,29 @@ The warehouse module covers three related concerns:
 3. **Pick Tickets (PTs)** — warehouse fulfilment records that track physical movement of materials to a job site
 
 Pick Tickets are created two ways:
-- **From Allocation** — when warehouse staff allocate inventory to a sale item; auto-creates a `pending` PT
-- **From WO Staging** — when a coordinator stages a Work Order; creates a `staged` PT (no inventory allocation required)
+- **Stock In** — when stock is received/allocated to a sale item, the system creates (or merges into) a `pending` PT, labelled **Stock In**. It is NOT on the warehouse to-do list; the sale and WO pages show it as "Stock in, not requested yet".
+- **Request Pick** — an admin clicks **Request Pick** on the work order or sale page (pickup/delivery, date, notes, optional customer text). This creates a `ready` PT (**Ready to Pick**), pulls in any Stock In lines for those items, adds placeholder lines for the rest, and sends the warehouse a phone alert (push type `pick_requested`, default on for the Warehouse role).
+
+### Flow (redesigned 2026-12-15)
+"Staging" used to be what the admin did. It now means the warehouse has physically picked the job and set it aside. Who does what:
+
+| Step | Status | Who | Notes |
+|------|--------|-----|-------|
+| Stock In | `pending` | system | off the warehouse list |
+| Request Pick | `ready` (Ready to Pick) | admin | `requested_by`, `ready_at`; on the warehouse to-do list + push |
+| Picked | `picked` | warehouse | `picked_by`, `picked_at` |
+| Staged | `staged` | warehouse | `staged_by`, `staged_at`, free-text `staging_location` |
+| Picked Up / Delivered | `delivered` | warehouse | label depends on `fulfillment_type` (`PickTicket::labelFor`) |
+
+- The warehouse can pick and stage in two steps, or use **Picked & Staged** from Ready to do both at once (`markStaged` from `ready` fills the picked fields too).
+- A pickup or delivery can be recorded from `picked`, `staged` or `partially_delivered`, never from `ready` (`deliver()` throws).
+- **Cancel Request** (admin; the old `unstage` route) works on `ready`/`picked`/`staged`. Lines holding received stock go back to a Stock In ticket (still reserved for the job). Placeholder lines are dropped. With no received stock, the ticket is cancelled.
+- **Undo** (`revertStatus`) steps back one stage: staged → picked → ready; delivered/partial/returned → whichever of staged/picked/ready it was at before handoff. Ready → Stock In is done with Cancel Request, not Undo.
+- Status sets on the model: `ACTIVE_STATUSES` (all open, incl. pending), `WAREHOUSE_STATUSES` (the to-do list: ready/picked/staged/partial), `REQUEST_OPEN_STATUSES` (cancellable request: ready/picked/staged).
+- Item and allocation editing is allowed while `pending` or `ready` (before picking starts).
+- Migration `2026_12_15_120000_pick_ticket_request_pick_stage_flow` turned old admin-`staged` tickets into `ready`.
+
+**The sections below predate this redesign. Where they mention "Stage Work Order", `createFromWorkOrder`, `createFromSale`, `markReady` or `unstage`, the table above wins.**
 
 ---
 
@@ -90,15 +111,11 @@ Pick Tickets are created two ways:
 ## Status Lifecycle
 
 ```
-pending → ready → picked → delivered ⇌ partially_delivered
-                                ↓
-                            returned
-
-staged → partially_delivered → delivered
-       ↓
-     cancelled (via Unstage)
-
-any → cancelled
+pending (Stock In) ──Request Pick──▶ ready ──▶ picked ──▶ staged ──▶ delivered ⇌ partially_delivered
+                                         └──── Picked & Staged ───▶┘        │            ↓
+                                     (Record from picked or staged) ────────┘        returned
+ready/picked/staged ──Cancel Request──▶ pending (stock kept) or cancelled (no stock)
+pending ──Cancel──▶ cancelled (allocations deleted)
 ```
 
 **Partial return:** "Return Items" on a `delivered` or `partially_delivered` PT subtracts returned_qty per item.
@@ -109,12 +126,12 @@ any → cancelled
 
 | Status | Label | Badge color |
 |--------|-------|-------------|
-| `pending` | Pending | Gray `#6b7280` |
-| `ready` | Ready | Blue `#2563eb` |
+| `pending` | Stock In | Gray `#6b7280` |
+| `ready` | Ready to Pick | Blue `#2563eb` |
 | `picked` | Picked | Purple `#7c3aed` |
 | `staged` | Staged | Orange `#ea580c` |
 | `partially_delivered` | Partial | Yellow-600 `#ca8a04` |
-| `delivered` | Delivered | Green `#16a34a` |
+| `delivered` | Delivered / Picked Up (pickup) | Green `#16a34a` |
 | `returned` | Returned | Amber `#d97706` |
 | `cancelled` | Cancelled | Light gray `#9ca3af` |
 
@@ -279,12 +296,14 @@ POST   pages/sales/{sale}/work-orders/{workOrder}/stage-pick-ticket    pages.sal
 
 | Status | Buttons shown |
 |--------|--------------|
-| `staged` | Record Delivery (→ modal), Unstage (→ modal) |
-| `partially_delivered` | Record Delivery (→ modal), Return Items (→ modal) |
-| `pending` | Mark Ready, Cancel |
-| `ready` | Mark Picked |
-| `picked` | Record Delivery (→ modal) |
-| `delivered` | Return Items (→ modal) |
+| `pending` | Edit, Cancel ("not requested yet" note) |
+| `ready` | Edit, Mark Picked, Picked & Staged (→ location modal), Cancel Request |
+| `picked` | Mark Staged (→ location modal), Record Pickup/Delivery, Cancel Request, Undo Picked |
+| `staged` | Record Pickup/Delivery, Cancel Request, Undo Staged |
+| `partially_delivered` | Record Pickup/Delivery, Create RFC, packing lists, Undo |
+| `delivered` | Create RFC, packing lists, Undo |
+
+The mobile PT page has the same warehouse actions (no Cancel Request: that's the admin's call).
 
 ### Items table columns
 - **Item** (with unit), **Room**, **Ordered**, **Delivered**, **Remaining**
@@ -324,6 +343,8 @@ POST   pages/sales/{sale}/work-orders/{workOrder}/stage-pick-ticket    pages.sal
 ## WO Show Page — Staging Section
 
 Located below the WO notes card. Gated by `@can('edit work orders')`.
+
+**(2026-12-15) The button is now "Request Pick" and shows while there's no ticket or only a Stock In ticket (`$canRequestPick`). Record Pickup/Delivery shows for picked/staged/partial; Cancel Request for ready/picked/staged. The notes below are the old version.**
 
 **When no active PT:**
 - "Stage Work Order" orange button → opens **Stage modal**
