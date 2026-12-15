@@ -279,12 +279,6 @@ Route::prefix('admin')
                 ->name('settings.agent');
             Route::put('/settings/agent', [\App\Http\Controllers\Admin\AgentSettingsController::class, 'update'])
                 ->name('settings.agent.update');
-            Route::post('/settings/agent/senders', [\App\Http\Controllers\Admin\AgentEmailSenderController::class, 'store'])
-                ->name('settings.agent.senders.store');
-            Route::put('/settings/agent/senders/{sender}', [\App\Http\Controllers\Admin\AgentEmailSenderController::class, 'update'])
-                ->name('settings.agent.senders.update');
-            Route::delete('/settings/agent/senders/{sender}', [\App\Http\Controllers\Admin\AgentEmailSenderController::class, 'destroy'])
-                ->name('settings.agent.senders.destroy');
 
             // AI Agent System — task dashboard
             Route::get('/agent/tasks', [\App\Http\Controllers\Admin\AgentTaskController::class, 'index'])

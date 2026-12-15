@@ -6,7 +6,7 @@
             <div class="flex items-center justify-between">
                 <div>
                     <h1 class="text-2xl font-bold text-gray-900 dark:text-white">AI Agent Settings</h1>
-                    <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Choose who can email the agent, and set the rate limit and admin BCC notifications for the Floor Manager AI Agent.</p>
+                    <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Configure the inbound sender allowlist, rate limit, and admin BCC notifications for the Floor Manager AI Agent.</p>
                 </div>
                 <div class="flex items-center gap-3">
                     @if (Route::has('admin.agent.tasks.index'))
@@ -36,123 +36,6 @@
                 </div>
             @endif
 
-            {{-- Who can email the agent --}}
-            @php $senderErrors = $errors->getBag('sender'); @endphp
-            <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-6 space-y-5"
-                 x-data="{ editing: {{ $senderErrors->any() && old('_sender_id') ? (int) old('_sender_id') : 'null' }} }">
-                <div>
-                    <h2 class="text-base font-semibold text-gray-900 dark:text-white">Who Can Email the Agent</h2>
-                    <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                        Only emails sent from these addresses to {{ env('AGENT_INBOUND_MAILBOX', 'agent@rmflooring.ca') }} are processed. Everything else is ignored.
-                        Turn a sender off to pause them without removing them.
-                    </p>
-                </div>
-
-                @if ($senderErrors->any())
-                    <div class="p-3 text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg">
-                        @foreach ($senderErrors->all() as $message) <div>{{ $message }}</div> @endforeach
-                    </div>
-                @endif
-
-                <div class="overflow-x-auto">
-                    <table class="w-full text-sm text-left">
-                        <thead class="text-xs uppercase text-gray-500 dark:text-gray-400 border-b border-gray-200 dark:border-gray-700">
-                            <tr>
-                                <th class="py-2 pr-4">Name</th>
-                                <th class="py-2 pr-4">Email</th>
-                                <th class="py-2 pr-4">FM user</th>
-                                <th class="py-2 pr-4">Status</th>
-                                <th class="py-2 text-right">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
-                            @forelse ($senders as $sender)
-                                {{-- Display row --}}
-                                <tr x-show="editing !== {{ $sender->id }}">
-                                    <td class="py-3 pr-4 text-gray-900 dark:text-white">{{ $sender->name ?: '—' }}</td>
-                                    <td class="py-3 pr-4 font-mono text-gray-700 dark:text-gray-300">{{ $sender->email }}</td>
-                                    <td class="py-3 pr-4">
-                                        @if ($sender->user)
-                                            <span class="text-gray-700 dark:text-gray-300">{{ $sender->user->name }}</span>
-                                        @else
-                                            <span class="text-xs text-amber-700 dark:text-amber-400" title="No Floor Manager user has this email address">No FM account</span>
-                                        @endif
-                                    </td>
-                                    <td class="py-3 pr-4">
-                                        @if ($sender->is_active)
-                                            <span class="px-2 py-0.5 text-xs font-medium rounded-full bg-green-100 text-green-800">Active</span>
-                                        @else
-                                            <span class="px-2 py-0.5 text-xs font-medium rounded-full bg-gray-100 text-gray-600">Off</span>
-                                        @endif
-                                    </td>
-                                    <td class="py-3 text-right whitespace-nowrap">
-                                        <button type="button" @click="editing = {{ $sender->id }}"
-                                                class="text-sm font-medium text-blue-700 hover:underline dark:text-blue-400">Edit</button>
-                                        <form method="POST" action="{{ route('admin.settings.agent.senders.destroy', $sender) }}" class="inline"
-                                              onsubmit="return confirm('Remove {{ $sender->email }}? They will no longer be able to email the agent.')">
-                                            @csrf
-                                            @method('DELETE')
-                                            <button type="submit" class="ml-3 text-sm font-medium text-red-600 hover:underline">Delete</button>
-                                        </form>
-                                    </td>
-                                </tr>
-                                {{-- Edit row --}}
-                                <tr x-show="editing === {{ $sender->id }}" x-cloak>
-                                    <td colspan="5" class="py-3">
-                                        <form method="POST" action="{{ route('admin.settings.agent.senders.update', $sender) }}"
-                                              class="flex flex-wrap items-center gap-3">
-                                            @csrf
-                                            @method('PUT')
-                                            <input type="hidden" name="_sender_id" value="{{ $sender->id }}">
-                                            <input type="text" name="name" value="{{ old('_sender_id') == $sender->id ? old('name') : $sender->name }}" placeholder="Name"
-                                                   class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white" style="width: 12rem">
-                                            <input type="email" name="email" required value="{{ old('_sender_id') == $sender->id ? old('email') : $sender->email }}" placeholder="name@rmflooring.ca"
-                                                   class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg p-2 font-mono dark:bg-gray-700 dark:border-gray-600 dark:text-white" style="width: 16rem">
-                                            <label class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
-                                                <input type="hidden" name="is_active" value="0">
-                                                <input type="checkbox" name="is_active" value="1" class="rounded" {{ $sender->is_active ? 'checked' : '' }}>
-                                                Active
-                                            </label>
-                                            <button type="submit" class="px-3 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800">Save</button>
-                                            <button type="button" @click="editing = null" class="px-3 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-200 dark:border-gray-600">Cancel</button>
-                                        </form>
-                                    </td>
-                                </tr>
-                            @empty
-                                <tr>
-                                    <td colspan="5" class="py-4 text-sm text-gray-500 dark:text-gray-400">No one can email the agent yet. Add someone below.</td>
-                                </tr>
-                            @endforelse
-                        </tbody>
-                    </table>
-                </div>
-
-                {{-- Add a sender --}}
-                <form method="POST" action="{{ route('admin.settings.agent.senders.store') }}"
-                      class="border-t border-gray-200 dark:border-gray-700 pt-5 space-y-3"
-                      x-data="{ name: @js(old('_sender_id') ? '' : old('name', '')), email: @js(old('_sender_id') ? '' : old('email', '')) }">
-                    @csrf
-                    <h3 class="text-sm font-semibold text-gray-900 dark:text-white">Add someone</h3>
-                    <div class="flex flex-wrap items-center gap-3">
-                        <select class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white" style="width: 14rem"
-                                @change="const o = $event.target.selectedOptions[0]; if (o.value) { name = o.dataset.name; email = o.value }">
-                            <option value="">Pick a staff member…</option>
-                            @foreach ($staff as $user)
-                                @unless ($senders->contains(fn ($s) => strtolower($s->email) === strtolower($user->email)))
-                                    <option value="{{ $user->email }}" data-name="{{ $user->name }}">{{ $user->name }}</option>
-                                @endunless
-                            @endforeach
-                        </select>
-                        <span class="text-sm text-gray-400">or type it in:</span>
-                        <input type="text" name="name" x-model="name" placeholder="Name"
-                               class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white" style="width: 12rem">
-                        <input type="email" name="email" x-model="email" required placeholder="name@rmflooring.ca"
-                               class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg p-2 font-mono dark:bg-gray-700 dark:border-gray-600 dark:text-white" style="width: 16rem">
-                        <button type="submit" class="px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800">Add</button>
-                    </div>
-                </form>
-            </div>
-
             <form method="POST" action="{{ route('admin.settings.agent.update') }}" class="space-y-6">
                 @csrf
                 @method('PUT')
@@ -175,6 +58,31 @@
                             <input type="number" min="1" name="rate_limit_per_sender_per_hour" value="{{ old('rate_limit_per_sender_per_hour', $settings->rate_limit_per_sender_per_hour) }}"
                                 class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white">
                             @error('rate_limit_per_sender_per_hour') <p class="mt-1 text-xs text-red-600">{{ $message }}</p> @enderror
+                        </div>
+                    </div>
+                </div>
+
+                {{-- Sender Allowlist --}}
+                <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-6 space-y-5">
+                    <div>
+                        <h2 class="text-base font-semibold text-gray-900 dark:text-white">Sender Allowlist</h2>
+                        <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Only emails forwarded from these domains or addresses are processed. One per line.</p>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block mb-1 text-sm font-medium text-gray-700 dark:text-gray-300">Allowed Domains</label>
+                            <textarea name="allowed_sender_domains" rows="6"
+                                class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 font-mono dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                                placeholder="rmflooring.ca">{{ old('allowed_sender_domains', implode("\n", $settings->allowed_sender_domains ?? [])) }}</textarea>
+                            @error('allowed_sender_domains') <p class="mt-1 text-xs text-red-600">{{ $message }}</p> @enderror
+                        </div>
+                        <div>
+                            <label class="block mb-1 text-sm font-medium text-gray-700 dark:text-gray-300">Allowed Addresses</label>
+                            <textarea name="allowed_sender_addresses" rows="6"
+                                class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 font-mono dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                                placeholder="someone@gmail.com">{{ old('allowed_sender_addresses', implode("\n", $settings->allowed_sender_addresses ?? [])) }}</textarea>
+                            @error('allowed_sender_addresses') <p class="mt-1 text-xs text-red-600">{{ $message }}</p> @enderror
                         </div>
                     </div>
                 </div>
