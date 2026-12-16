@@ -11,6 +11,7 @@ class AgentSetting extends Model
         'allowed_sender_domains',
         'allowed_sender_addresses',
         'rate_limit_per_sender_per_hour',
+        'daily_messages_per_user',
     ];
 
     protected $casts = [

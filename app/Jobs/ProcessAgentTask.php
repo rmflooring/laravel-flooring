@@ -13,6 +13,7 @@ use App\Services\Agent\AgentToolValidationException;
 use App\Services\Agent\AttachDocumentService;
 use App\Services\Agent\AttachImagesService;
 use App\Services\Agent\CheckStatusService;
+use App\Services\Agent\AgentAccessGate;
 use App\Services\Agent\AgentRunner;
 use App\Services\Agent\CreateOpportunityService;
 use App\Services\Agent\FindOpportunityService;
@@ -165,7 +166,7 @@ class ProcessAgentTask implements ShouldQueue
                     'summary' => $event['summary'] ?? null,
                 ];
             },
-            ['channel' => 'email', 'agent_task_id' => $task->id],
+            ['channel' => 'email', 'agent_task_id' => $task->id, 'user_id' => $task->requester_user_id],
             self::MAX_TOOL_ITERATIONS,
         );
 
@@ -300,6 +301,16 @@ class ProcessAgentTask implements ShouldQueue
         $toolUseId = $toolUse['id'];
 
         $this->logMessage($task, 'agent', "Called tool `{$name}` with input: " . json_encode($input));
+
+        // The sender acts with their own access: the admin's agent settings plus their FM permissions
+        if ($refusal = app(AgentAccessGate::class)->refusal($task->requester, $name, 'email')) {
+            $this->logMessage($task, 'agent', "Tool `{$name}` refused: {$refusal}");
+
+            return [
+                ['type' => 'tool_result', 'tool_use_id' => $toolUseId, 'content' => $refusal, 'is_error' => true],
+                null,
+            ];
+        }
 
         try {
             switch ($name) {

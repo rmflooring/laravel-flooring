@@ -7,6 +7,8 @@ use App\Models\AgentAction;
 use App\Models\AgentChat;
 use App\Models\AgentChatFile;
 use App\Models\AgentChatMessage;
+use App\Models\AgentSetting;
+use App\Services\Agent\AgentAccessGate;
 use App\Services\Agent\AgentToolValidationException;
 use App\Services\Agent\Command\AgentActionService;
 use App\Services\Agent\Command\AgentChatFileService;
@@ -25,11 +27,14 @@ class AgentController extends Controller
 {
     public function index(Request $request): View
     {
+        $this->authorizeAgent($request);
+
         return $this->chatView($request, null);
     }
 
     public function show(Request $request, AgentChat $agentChat): View
     {
+        $this->authorizeAgent($request);
         $this->authorizeOwner($request, $agentChat);
 
         return $this->chatView($request, $agentChat);
@@ -46,6 +51,11 @@ class AgentController extends Controller
             'files.max' => 'You can send up to ' . AgentChatFileService::MAX_FILES . ' files at a time.',
             'files.*.max' => 'Each file can be up to ' . (AgentChatFileService::MAX_KB / 1024) . ' MB.',
         ]);
+
+        $this->authorizeAgent($request);
+        if ($limitMessage = $this->overDailyLimit($request)) {
+            return response()->json(['error' => $limitMessage], 429);
+        }
 
         $uploads = $request->file('files', []);
         $validated['message'] = trim((string) ($validated['message'] ?? ''))
@@ -215,6 +225,30 @@ class AgentController extends Controller
             'updated' => $chat->updated_at?->diffForHumans(short: true),
             'url' => route('pages.agent.show', $chat),
         ];
+    }
+
+    /** Set in AI Agent Settings: who may use the agent at all. */
+    private function authorizeAgent(Request $request): void
+    {
+        abort_unless(app(AgentAccessGate::class)->can($request->user(), 'look_up'), 403, "You don't have access to the Agent. Ask an admin.");
+    }
+
+    /** Messages per person per day on the Agent page (admins aren't limited). */
+    private function overDailyLimit(Request $request): ?string
+    {
+        $limit = AgentSetting::current()->daily_messages_per_user;
+        if (! $limit || $request->user()->hasRole('admin')) {
+            return null;
+        }
+
+        $sent = AgentChatMessage::where('role', 'user')
+            ->where('created_at', '>=', now()->startOfDay())
+            ->whereIn('agent_chat_id', AgentChat::where('user_id', $request->user()->id)->select('id'))
+            ->count();
+
+        return $sent >= $limit
+            ? "You've reached today's limit of {$limit} messages to the Agent. It resets at midnight; an admin can raise it in AI Agent Settings."
+            : null;
     }
 
     private function authorizeOwner(Request $request, AgentChat $chat): void

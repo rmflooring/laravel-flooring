@@ -347,6 +347,27 @@ immediately (no confirm step); every one is logged in `agent_actions` and its ca
 - get_opportunity now also returns `recent_notes` (last 5) and photo/document counts.
 - Staged uploads are never cleaned up yet; a prune command can come later if the folder grows.
 
+## Admin controls: access grid, activity, usage, daily limit (2026-12-16) — checkpoint 4
+
+- **Access grid** (AI Agent Settings → "What Each Role Can Do with the Agent"), table `agent_access`
+  (role, action, allowed). `App\Services\Agent\AgentAccessGate` is the single check: allowed = ticked for
+  one of the person's roles AND they have the FM permission in `ACTIONS` (so it only narrows). Admins always
+  pass. Actions: look_up (also gates the page + sidebar link), create_customers, create_opportunities,
+  update_opportunities, book_measures, change_measures, attach_files, add_notes. `TOOL_ACTIONS` maps every
+  Agent page AND email tool to its action(s); email `create_opportunity` also needs create_customers.
+  `undo_action`, `request_clarification`, `no_actionable_intent` are never blocked.
+- Seeded on migrate from each role's FM permissions, so deploying changes nothing. A person with
+  permissions but no role gets nothing (the grid is per role).
+- Agent page: `AgentChatService::dispatch()` refuses before running a tool; the system prompt lists what the
+  person can't do so Claude says so instead of trying. Email: `ProcessAgentTask::dispatchTool()` refuses
+  with the sender's FM user (`requester`); a sender without an FM account can't use any tool. Email API
+  calls now log `user_id`.
+- **Daily limit**: `agent_settings.daily_messages_per_user` (default 100, empty = none) counts the person's
+  Agent page messages since midnight; admins aren't limited; over it → 429 and the text goes back in the box.
+- **Activity & Usage** (`admin.agent.activity`, `admin.agent.usage`, admin only, sidebar "Agent Activity"):
+  activity = agent_tool_calls with person/channel/changes-or-problems/date filters; usage = est. cost from
+  agent_api_calls tokens at list prices (`AgentActivityController::PRICES`), by person and by day.
+
 ## Knowledge Assistant points to the Agent page (2026-12-15)
 
 `RunKnowledgeChatQuery` appends `AGENT_PAGE_PROMPT` for users who can open the Agent page (admin or

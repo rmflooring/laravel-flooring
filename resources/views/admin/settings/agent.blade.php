@@ -6,9 +6,13 @@
             <div class="flex items-center justify-between">
                 <div>
                     <h1 class="text-2xl font-bold text-gray-900 dark:text-white">AI Agent Settings</h1>
-                    <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Choose who can email the agent, and set the rate limit and admin BCC notifications for the Floor Manager AI Agent.</p>
+                    <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Choose who can use the agent and what it may do for them, who can email it, limits, and admin BCC notifications.</p>
                 </div>
                 <div class="flex items-center gap-3">
+                    <a href="{{ route('admin.agent.activity') }}"
+                       class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-200 dark:border-gray-600 dark:hover:bg-gray-700">
+                        Activity &amp; Usage
+                    </a>
                     @if (Route::has('admin.agent.tasks.index'))
                         <a href="{{ route('admin.agent.tasks.index') }}"
                            class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-200 dark:border-gray-600 dark:hover:bg-gray-700">
@@ -157,9 +161,60 @@
                 @csrf
                 @method('PUT')
 
+                {{-- What each role may do through the agent --}}
+                <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-6 space-y-4">
+                    <div>
+                        <h2 class="text-base font-semibold text-gray-900 dark:text-white">What Each Role Can Do with the Agent</h2>
+                        <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                            Applies to the Agent page and to emails to the agent. A person also needs the normal Floor Manager permission
+                            for the action, so the agent never does more than they could on the screens themselves.
+                            "No FM permission" means a tick there has no effect until the role gets that permission in Roles.
+                            Admins can always do everything. People need the first row to see the Agent page at all.
+                        </p>
+                    </div>
+
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-sm">
+                            <thead class="text-xs text-gray-500 dark:text-gray-400 border-b border-gray-200 dark:border-gray-700">
+                                <tr>
+                                    <th class="py-2 pr-4 text-left font-medium">Action</th>
+                                    @foreach ($accessRoles as $role)
+                                        <th class="py-2 px-2 text-center font-medium whitespace-nowrap">
+                                            {{ $role['name'] }}
+                                            <span class="block font-normal text-[11px] text-gray-400">{{ $role['users'] }} {{ \Illuminate\Support\Str::plural('user', $role['users']) }}</span>
+                                        </th>
+                                    @endforeach
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+                                @foreach ($actions as $action => [$label, $permission])
+                                    <tr>
+                                        <td class="py-2.5 pr-4 text-gray-700 dark:text-gray-300">
+                                            {{ $label }}
+                                            <span class="block text-[11px] text-gray-400">needs "{{ $permission }}"</span>
+                                        </td>
+                                        @foreach ($accessRoles as $role)
+                                            @php $hasPermission = in_array($permission, $role['permissions'], true); @endphp
+                                            <td class="py-2.5 px-2 text-center">
+                                                <input type="hidden" name="access[{{ $role['name'] }}][{{ $action }}]" value="0">
+                                                <input type="checkbox" name="access[{{ $role['name'] }}][{{ $action }}]" value="1"
+                                                       class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                                       {{ ($access[$role['name']][$action] ?? false) ? 'checked' : '' }}>
+                                                @unless ($hasPermission)
+                                                    <span class="block text-[10px] leading-tight" style="color:#b45309">No FM permission</span>
+                                                @endunless
+                                            </td>
+                                        @endforeach
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
                 {{-- Notifications --}}
                 <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-6 space-y-5">
-                    <h2 class="text-base font-semibold text-gray-900 dark:text-white">Notifications &amp; Rate Limit</h2>
+                    <h2 class="text-base font-semibold text-gray-900 dark:text-white">Notifications &amp; Limits</h2>
 
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
@@ -175,6 +230,14 @@
                             <input type="number" min="1" name="rate_limit_per_sender_per_hour" value="{{ old('rate_limit_per_sender_per_hour', $settings->rate_limit_per_sender_per_hour) }}"
                                 class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white">
                             @error('rate_limit_per_sender_per_hour') <p class="mt-1 text-xs text-red-600">{{ $message }}</p> @enderror
+                        </div>
+                        <div>
+                            <label class="block mb-1 text-sm font-medium text-gray-700 dark:text-gray-300">Agent Page Messages / Person / Day</label>
+                            <input type="number" min="1" max="10000" name="daily_messages_per_user" value="{{ old('daily_messages_per_user', $settings->daily_messages_per_user) }}"
+                                placeholder="No limit"
+                                class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white">
+                            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Stops a runaway conversation running up the bill. Resets at midnight. Admins aren't limited. Leave empty for no limit.</p>
+                            @error('daily_messages_per_user') <p class="mt-1 text-xs text-red-600">{{ $message }}</p> @enderror
                         </div>
                     </div>
                 </div>

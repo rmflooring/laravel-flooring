@@ -287,6 +287,10 @@ Route::prefix('admin')
                 ->name('settings.agent.senders.destroy');
 
             // AI Agent System — task dashboard
+            Route::get('/agent/activity', [\App\Http\Controllers\Admin\AgentActivityController::class, 'activity'])
+                ->name('agent.activity');
+            Route::get('/agent/usage', [\App\Http\Controllers\Admin\AgentActivityController::class, 'usage'])
+                ->name('agent.usage');
             Route::get('/agent/tasks', [\App\Http\Controllers\Admin\AgentTaskController::class, 'index'])
                 ->name('agent.tasks.index');
             Route::get('/agent/tasks/{agentTask}', [\App\Http\Controllers\Admin\AgentTaskController::class, 'show'])

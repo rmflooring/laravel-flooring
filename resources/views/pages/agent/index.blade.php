@@ -327,8 +327,8 @@
                         if (data.chat) this.syncChat(data.chat);
 
                         if (!res.ok) {
-                            // A validation error (e.g. a file too big): put the message back to try again
-                            if (res.status === 422) {
+                            // A validation error (e.g. a file too big) or the daily limit: put the message back
+                            if (res.status === 422 || res.status === 429) {
                                 this.messages = this.messages.filter((m) => m.id !== local.id);
                                 this.input = text;
                                 this.pending = files;

@@ -7,6 +7,7 @@ use App\Models\AgentChat;
 use App\Models\AgentChatFile;
 use App\Models\AgentChatMessage;
 use App\Models\User;
+use App\Services\Agent\AgentAccessGate;
 use App\Services\Agent\AgentRunner;
 use App\Services\Agent\AgentToolRegistry;
 use App\Services\Agent\AgentToolValidationException;
@@ -34,6 +35,7 @@ class AgentChatService
         private AgentActionService $actions,
         private FileNoteTools $fileNotes,
         private AgentChatFileService $files,
+        private AgentAccessGate $access,
     ) {}
 
     /**
@@ -134,6 +136,11 @@ class AgentChatService
     private function dispatch(User $user, AgentChat $chat, array $toolUse): array
     {
         $input = $toolUse['input'] ?? [];
+
+        // The admin's access settings, checked on every call (the tools check FM permissions too)
+        if ($refusal = $this->access->refusal($user, $toolUse['name'])) {
+            return [['result' => ['authorized' => false, 'message' => $refusal], 'cards' => [], 'summary' => "denied: {$refusal}"], 'find'];
+        }
 
         try {
             return match ($toolUse['name']) {
@@ -290,6 +297,11 @@ class AgentChatService
         $recordsShown = $this->recordsShown($chat);
         $changesMade = $this->changesMade($chat);
         $chatFiles = $this->files->chatFilesSummary($chat);
+        $denied = $this->access->deniedLabels($user);
+        $notAllowed = $denied
+            ? "{$user->name} is NOT allowed to do these through the agent (an admin sets this): "
+                . implode('; ', array_map('lcfirst', $denied)) . '. If asked, say plainly they don\'t have access and an admin can change it; don\'t try.'
+            : '';
 
         return <<<TEXT
             You are the Floor Manager agent for RM Flooring, a flooring company. Staff talk to you
@@ -316,6 +328,7 @@ class AgentChatService
               work order. Add a note to a job (add_note), including logging a call, email or visit.
             You can't create estimates, sales, work orders or anything else yet. If asked, say that's
             coming later.
+            {$notAllowed}
 
             In Floor Manager a job is called an opportunity. It has a parent customer (who we bill,
             e.g. an insurance restoration company or a homeowner) and a job site customer (where the
