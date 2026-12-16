@@ -86,8 +86,9 @@ class ChangeOrderController extends Controller
         abort_unless($changeOrder->sale_id === $sale->id, 404);
 
         $delta = $this->service->calculateDelta($changeOrder);
+        $format = $this->pdfFormat(request('format'));
 
-        $pdf = Pdf::loadView('pdf.change-order', compact('sale', 'changeOrder', 'delta'));
+        $pdf = Pdf::loadView('pdf.change-order', compact('sale', 'changeOrder', 'delta', 'format'));
         $pdf->setPaper('letter', 'portrait');
 
         return $pdf->stream("CO-{$changeOrder->co_number}.pdf");
@@ -103,6 +104,7 @@ class ChangeOrderController extends Controller
             'body'    => ['required', 'string'],
             'cc'      => ['nullable', 'array'],
             'cc.*'    => ['nullable', 'email'],
+            'pdf_format' => ['nullable', 'in:detailed,simple,room_totals'],
         ]);
 
         $user               = auth()->user();
@@ -112,13 +114,14 @@ class ChangeOrderController extends Controller
         $trackingToken      = $requestReadReceipt ? (string) \Illuminate\Support\Str::uuid() : null;
 
         $delta = $this->service->calculateDelta($changeOrder);
-        $pdfContent = Pdf::loadView('pdf.change-order', compact('sale', 'changeOrder', 'delta'))->output();
+        $format = $this->pdfFormat($request->input('pdf_format'));
+        $pdfContent = Pdf::loadView('pdf.change-order', compact('sale', 'changeOrder', 'delta', 'format'))->output();
         $attachment = [
             'filename' => "{$changeOrder->co_number}.pdf",
             'content'  => base64_encode($pdfContent),
         ];
 
-        $pdfUrl = route('pages.sales.change-orders.pdf', [$sale, $changeOrder]);
+        $pdfUrl = route('pages.sales.change-orders.pdf', [$sale, $changeOrder]) . ($format !== 'detailed' ? '?format=' . $format : '');
 
         $sent = $user->microsoftAccount?->mail_connected
             ? $mailer->sendAsUser($user, $request->input('to'), $request->input('subject'), $request->input('body'), 'change_order', $attachment, $cc ?: null, null, $changeOrder->id, 'change_order', $pdfUrl, $requestReadReceipt, $trackingToken)
@@ -208,5 +211,11 @@ class ChangeOrderController extends Controller
         }
 
         return null;
+    }
+
+    /** Same three layouts as the estimate and sale PDFs: detailed (default), simple, room_totals. */
+    private function pdfFormat(?string $format): string
+    {
+        return in_array($format, ['detailed', 'simple', 'room_totals'], true) ? $format : 'detailed';
     }
 }
