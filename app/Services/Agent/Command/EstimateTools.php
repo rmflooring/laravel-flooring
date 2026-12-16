@@ -170,7 +170,7 @@ class EstimateTools
 
     // ── create_estimate ──────────────────────────────────────────────────────
 
-    public function createEstimate(User $user, AgentChat $chat, array $in): array
+    public function createEstimate(User $user, ?AgentChat $chat, array $in): array
     {
         if (! $this->allowed($user, 'create estimates')) {
             return $this->denied('create estimates');
