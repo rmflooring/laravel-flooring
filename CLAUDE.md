@@ -11,6 +11,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 **Live server**: `/var/www/myapp` on `rmserver2admin@rmserver2`
 **Database**: MariaDB, database name `fm_laravel`
 
+**Request timeouts (live)**: nginx (`/etc/nginx/sites-available/fm.rmflooring.ca`, outside this repo) sets `fastcgi_read_timeout 300s`, raised from the 60s default on 2026-12-16 because big mobile photo batches (43 photos, ~76s with thumbnails) returned HTTP 504 although every photo saved. PHP-FPM `max_execution_time` is still 60s (CPU time only), so very large batches can still be cut off: the mobile photo uploaders send every file in one request, and splitting them into small batches is the real fix.
+
 ## Architecture
 
 ### Route Structure & Middleware
