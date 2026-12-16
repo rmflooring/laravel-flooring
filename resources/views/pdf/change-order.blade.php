@@ -75,6 +75,13 @@
     $province    = $settings['branding_province'] ?? '';
     $postal      = $settings['branding_postal'] ?? '';
     $grandDelta  = $delta['grand_delta'];
+    // Same layouts as the estimate/sale PDFs: detailed = line pricing; room_totals = no line
+    // pricing, with each room's change; simple = no pricing until the summary
+    $format      = $format ?? 'detailed';
+    $linePricing = $format === 'detailed';
+    $roomTotals  = in_array($format, ['detailed', 'room_totals'], true);
+    $money       = fn ($v) => ($v >= 0 ? '+' : '−') . '$' . number_format(abs($v), 2);
+    $amount      = fn ($v) => ($v < -0.004 ? '−' : '') . '$' . number_format(abs($v), 2);
 @endphp
 
 {{-- Header --}}
@@ -177,14 +184,18 @@
     <table>
         <thead>
             <tr>
-                <th style="width:35%">Item</th>
+                <th style="width:{{ $linePricing ? '35%' : '64%' }}">Item</th>
                 <th class="right">Orig Qty</th>
-                <th class="right">Orig Price</th>
-                <th class="right">Orig Total</th>
+                @if($linePricing)
+                    <th class="right">Orig Price</th>
+                    <th class="right">Orig Total</th>
+                @endif
                 <th class="right">New Qty</th>
-                <th class="right">New Price</th>
-                <th class="right">New Total</th>
-                <th class="right">Delta</th>
+                @if($linePricing)
+                    <th class="right">New Price</th>
+                    <th class="right">New Total</th>
+                    <th class="right">Delta</th>
+                @endif
             </tr>
         </thead>
         <tbody>
@@ -203,9 +214,12 @@
                         @endif
                     </td>
                     <td class="right">{{ $row['orig_qty'] !== null ? number_format($row['orig_qty'], 2) : '—' }}</td>
+                    @if($linePricing)
                     <td class="right">{{ $row['orig_price'] !== null ? '$'.number_format($row['orig_price'], 2) : '—' }}</td>
                     <td class="right">{{ $row['orig_total'] !== null ? '$'.number_format($row['orig_total'], 2) : '—' }}</td>
+                    @endif
                     <td class="right">{{ $row['new_qty'] !== null ? number_format($row['new_qty'], 2) : '—' }}</td>
+                    @if($linePricing)
                     <td class="right">{{ $row['new_price'] !== null ? '$'.number_format($row['new_price'], 2) : '—' }}</td>
                     <td class="right">{{ $row['new_total'] !== null ? '$'.number_format($row['new_total'], 2) : '—' }}</td>
                     <td class="right">
@@ -217,10 +231,30 @@
                             <span class="delta-neg">−${{ number_format(abs($row['delta']), 2) }}</span>
                         @endif
                     </td>
+                    @endif
                 </tr>
             @endforeach
         </tbody>
     </table>
+    @if($roomTotals)
+        @php
+            // From the lines (the stored room totals aren't always filled in)
+            $rows      = collect($room['rows']);
+            $roomOrig  = (float) $rows->sum(fn ($r) => (float) ($r['orig_total'] ?? 0));
+            $roomNew   = (float) $rows->sum(fn ($r) => (float) ($r['new_total'] ?? 0));
+            $roomDelta = $roomNew - $roomOrig;
+        @endphp
+        <div class="room-footer" style="margin-top:-12px;">
+            <div class="room-footer-cell">Room total: {{ $amount($roomOrig) }} &rarr; {{ $amount($roomNew) }}</div>
+            <div class="room-footer-cell right">
+                @if(abs($roomDelta) < 0.01)
+                    No change
+                @else
+                    <span class="{{ $roomDelta >= 0 ? 'delta-pos' : 'delta-neg' }}">{{ $money($roomDelta) }}</span>
+                @endif
+            </div>
+        </div>
+    @endif
 @endforeach
 
 {{-- Summary --}}
