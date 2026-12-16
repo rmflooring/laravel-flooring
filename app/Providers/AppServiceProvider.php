@@ -34,7 +34,7 @@ class AppServiceProvider extends ServiceProvider
         // Mobile app push notifications (new SMS, new lead, RFM / work order assigned)
         \App\Observers\PushNotificationTriggers::register();
 
-        // Approved sales move to In Progress on their first install date
+        // Sale status follows its work orders: Approved -> Scheduled -> In Progress
         \App\Observers\SaleProgressTriggers::register();
 
         View::composer('components.calendar.globals', function ($view) {

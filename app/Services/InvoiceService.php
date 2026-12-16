@@ -283,8 +283,8 @@ class InvoiceService
                 // No active invoices — revert to approved if was invoiced/partially invoiced
                 if (in_array($sale->status, ['partially_invoiced', 'invoiced'])) {
                     $sale->update(['status' => 'approved']);
-                    // ...or In Progress, if its install has already started
-                    $sale->markInProgressIfStarted();
+                    // ...or Scheduled / In Progress, from its work orders
+                    $sale->syncScheduleStatus();
                 }
             } elseif ($isFullyInvoiced) {
                 $sale->update(['status' => 'invoiced']);

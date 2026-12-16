@@ -117,7 +117,7 @@ class Sale extends Model implements Auditable
      * Statuses where the job is go-ahead: POs, work orders and change orders can be made.
      * In Progress is Approved with work started, so it counts too.
      */
-    public const WORK_STATUSES = ['approved', 'in_progress'];
+    public const WORK_STATUSES = ['approved', 'scheduled', 'in_progress'];
 
     public function isApprovedForWork(): bool
     {
@@ -125,34 +125,47 @@ class Sale extends Model implements Auditable
     }
 
     /**
-     * Approved -> In Progress on the first install date: once any of its work orders
-     * (not cancelled) has a start date of today or earlier. Run every morning by
-     * `sales:mark-in-progress`, when a work order is saved with such a date, and after a
-     * change order puts the sale back to Approved. Only ever moves an Approved job sale
-     * forward; quick sales and web orders keep their own flow.
+     * Where an Approved / Scheduled job sale should be, from its work orders (not cancelled):
+     *   any install date today or earlier -> in_progress
+     *   any install date in the future    -> scheduled
+     *   no dated work orders              -> approved
+     * Returns that status only when it differs from the current one, else null. Never
+     * touches In Progress (it doesn't go backwards), On Hold, Change In Progress, invoiced,
+     * cancelled, quick sales or web orders.
      */
-    public function installHasStarted(): bool
+    public function scheduleStatusChange(): ?string
     {
-        if ($this->status !== 'approved' || $this->is_quick_sale || $this->web_order_number) {
-            return false;
+        if (! in_array($this->status, ['approved', 'scheduled'], true) || $this->is_quick_sale || $this->web_order_number) {
+            return null;
         }
 
-        return $this->workOrders()
+        $dated = $this->workOrders()
             ->where('status', '<>', 'cancelled')
-            ->whereNotNull('scheduled_date')
-            ->whereDate('scheduled_date', '<=', now()->toDateString())
-            ->exists();
+            ->whereNotNull('scheduled_date');
+
+        $target = match (true) {
+            (clone $dated)->whereDate('scheduled_date', '<=', now()->toDateString())->exists() => 'in_progress',
+            (clone $dated)->exists() => 'scheduled',
+            default => 'approved',
+        };
+
+        return $target !== $this->status ? $target : null;
     }
 
-    public function markInProgressIfStarted(): bool
+    /**
+     * Apply scheduleStatusChange(). Runs when a work order is saved or deleted, every
+     * night (`sales:sync-work-status`, for install dates arriving), and after a change
+     * order or a full void puts the sale back to Approved. Returns the new status, if any.
+     */
+    public function syncScheduleStatus(): ?string
     {
-        if (! $this->installHasStarted()) {
-            return false;
+        $target = $this->scheduleStatusChange();
+
+        if ($target) {
+            $this->update(['status' => $target]);
         }
 
-        $this->update(['status' => 'in_progress']);
-
-        return true;
+        return $target;
     }
 
     public function changeOrders(): HasMany
