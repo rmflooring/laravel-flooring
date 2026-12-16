@@ -34,11 +34,11 @@ class AgentChatFileService
     public const KEEP_DAYS = 30;
 
     /** What Claude is shown per message; anything over is listed by name only. */
-    private const MAX_IMAGES_SHOWN = 6;
+    public const MAX_IMAGES_SHOWN = 6;
 
-    private const MAX_PDFS_SHOWN = 2;
+    public const MAX_PDFS_SHOWN = 2;
 
-    private const MAX_PDF_BYTES = 10 * 1024 * 1024;
+    public const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
     private const IMAGE_EDGE = 1568; // longest side; larger only costs tokens
 
@@ -148,12 +148,27 @@ class AgentChatFileService
 
     private function imageBlock(AgentChatFile $file): ?array
     {
+        $bytes = Storage::disk($file->disk)->get($file->path);
+
+        return $bytes ? $this->imageBlockFromBytes($bytes, "chat file #{$file->id}") : null;
+    }
+
+    private function pdfBlock(AgentChatFile $file): ?array
+    {
+        $bytes = Storage::disk($file->disk)->get($file->path);
+
+        return $bytes ? $this->pdfBlockFromBytes($bytes) : null;
+    }
+
+    /** An image scaled to what Claude can use, as an image block (also used by the email agent). */
+    public function imageBlockFromBytes(string $bytes, string $what = 'image'): ?array
+    {
         try {
-            $image = (new ImageManager(new Driver()))->decodePath(Storage::disk($file->disk)->path($file->path));
+            $image = (new ImageManager(new Driver()))->decodeBinary($bytes);
             $image->scaleDown(self::IMAGE_EDGE, self::IMAGE_EDGE);
             $jpeg = (string) $image->encodeUsingMediaType('image/jpeg', quality: 82);
         } catch (\Throwable $e) {
-            Log::warning('[Agent page] could not read an uploaded image', ['file_id' => $file->id, 'message' => $e->getMessage()]);
+            Log::warning('[Agent] could not read an image', ['what' => $what, 'message' => $e->getMessage()]);
 
             return null;
         }
@@ -161,9 +176,12 @@ class AgentChatFileService
         return ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => 'image/jpeg', 'data' => base64_encode($jpeg)]];
     }
 
-    private function pdfBlock(AgentChatFile $file): ?array
+    /** A PDF as a document block, or null if it's too big for Claude (also used by the email agent). */
+    public function pdfBlockFromBytes(string $bytes): ?array
     {
-        $bytes = Storage::disk($file->disk)->get($file->path);
+        if (strlen($bytes) > self::MAX_PDF_BYTES) {
+            return null;
+        }
         // The API refuses PDFs over 100 pages, which would fail the whole message. A rough
         // count is enough: compressed page trees count as 0 and go through.
         if (! $bytes || preg_match_all('#/Type\s*/Page[^s]#', $bytes) > 100) {

@@ -382,6 +382,17 @@ immediately (no confirm step); every one is logged in `agent_actions` and its ca
 - Measured on dev: a 2-message chat cost $0.065 instead of $0.16 (the instructions + tools, ~6.5k tokens, are
   read from cache at $0.20/M instead of $4/M).
 
+## Email agent reads attached photos and PDFs (2026-12-16)
+
+- `ProcessAgentTask::withAttachmentContents` adds image/document blocks for the task's attachments (from
+  `attachments[].content_base64`), using `AgentChatFileService::imageBlockFromBytes` / `pdfBlockFromBytes`, the
+  same code and limits as the Agent page: 6 images (scaled to 1568px JPEG), 2 PDFs (10 MB, ~100 pages).
+  Anything else is listed as "can't see the contents of".
+- Prompt: take job details from a work order PDF, choose photo categories from what they show, use a measure
+  sheet's rooms and quantities for an estimate, don't invent what can't be read.
+- Tested: new job created from a PDF-only work order (name, address, claim number), PDF filed to Documents,
+  photo labelled "moisture" from its content; estimate built from a measure-sheet PDF (2 rooms, exact quantities).
+
 ## Email agent gets the Agent page's job, measure and estimate tools (2026-12-16)
 
 - `AgentToolRegistry::forEmail()` = the email-only tools + `EMAIL_SHARED_TOOLS` taken from `forCommand()`:
