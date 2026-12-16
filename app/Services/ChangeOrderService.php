@@ -264,6 +264,9 @@ class ChangeOrderService
                 'revised_contract_total' => $sale->grand_total,
                 'approved_co_total'      => DB::raw("approved_co_total + ({$sale->grand_total} - {$co->original_grand_total})"),
             ]);
+            // Back to Approved: re-apply what the invoices say (Partially Invoiced / Invoiced),
+            // then In Progress if the install has started and it isn't invoiced
+            app(\App\Services\InvoiceService::class)->syncSaleInvoiceStatus($sale->refresh());
             $sale->refresh()->markInProgressIfStarted();
         });
     }
@@ -359,6 +362,9 @@ class ChangeOrderService
                 'revised_contract_total' => $co->original_grand_total,
                 'has_changes'            => false,
             ]);
+            // Back to Approved: re-apply what the invoices say (Partially Invoiced / Invoiced),
+            // then In Progress if the install has started and it isn't invoiced
+            app(\App\Services\InvoiceService::class)->syncSaleInvoiceStatus($sale->refresh());
             $sale->refresh()->markInProgressIfStarted();
         });
     }

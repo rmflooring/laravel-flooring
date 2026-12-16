@@ -267,7 +267,8 @@ class InvoiceService
 
         // Fully invoiced means the invoice covers the current sale items — not the locked amount.
         // A separate locked-shortfall alert handles cases where the approved amount was higher.
-        $isFullyInvoiced = $currentTotal > 0 && $invoicedTotal >= $currentTotal;
+        // (a cent of rounding across several invoices still counts as fully invoiced)
+        $isFullyInvoiced = $currentTotal > 0 && $invoicedTotal >= $currentTotal - 0.01;
 
         $sale->update([
             'invoiced_total'    => $invoicedTotal,
@@ -282,6 +283,8 @@ class InvoiceService
                 // No active invoices — revert to approved if was invoiced/partially invoiced
                 if (in_array($sale->status, ['partially_invoiced', 'invoiced'])) {
                     $sale->update(['status' => 'approved']);
+                    // ...or In Progress, if its install has already started
+                    $sale->markInProgressIfStarted();
                 }
             } elseif ($isFullyInvoiced) {
                 $sale->update(['status' => 'invoiced']);
