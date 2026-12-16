@@ -201,6 +201,10 @@ class LookupTools
                 'photos_and_videos' => $opp->documents()->where('category', 'media')->count(),
                 'documents' => $opp->documents()->whereIn('category', ['documents', 'generated_document'])->count(),
             ],
+            // Purchase orders: whether material was ordered, from whom, and what's arrived
+            'purchase_orders' => $this->allowed($user, 'view purchase orders')
+                ? $this->purchaseOrdersFor($opp, $sales)
+                : 'Not shown: this user does not have permission to view purchase orders.',
             'pick_tickets' => $pickTickets->map(fn (PickTicket $pt) => [
                 'pt_number' => $pt->pt_number,
                 'status' => $pt->status_label,
@@ -216,6 +220,52 @@ class LookupTools
             'summary' => "get_opportunity(#{$opp->id}): job {$opp->job_no}, {$opp->status}, "
                 . count($detail['estimates']) . ' estimate(s), ' . count($detail['sales']) . ' sale(s)',
         ];
+    }
+
+    /**
+     * Every PO on the job (linked to the opportunity or one of its sales), newest last.
+     * Status: pending = created but not sent to the vendor yet; ordered = sent, waiting
+     * for the material; received = in our warehouse; delivered = went straight to site
+     * or out to the job; cancelled.
+     */
+    private function purchaseOrdersFor(Opportunity $opp, Collection $sales): array
+    {
+        return \App\Models\PurchaseOrder::with(['vendor', 'items', 'orderedBy', 'receipts'])
+            ->where(fn ($q) => $q->where('opportunity_id', $opp->id)->orWhereIn('sale_id', $sales->pluck('id')))
+            ->orderBy('id')
+            ->get()
+            ->map(function (\App\Models\PurchaseOrder $po) use ($sales) {
+                $remaining = $po->items->isNotEmpty() ? $po->remainingToReceive() : null;
+
+                return array_filter([
+                    'po_number' => $po->po_number,
+                    'status' => $po->status_label,
+                    'meaning' => match ($po->status) {
+                        'pending' => 'created, not ordered from the vendor yet',
+                        'ordered' => 'ordered from the vendor, material not in yet',
+                        'received' => 'material received into the warehouse',
+                        'delivered' => 'material delivered',
+                        'cancelled' => 'cancelled',
+                        default => null,
+                    },
+                    'vendor' => $po->vendor?->company_name,
+                    'sale_number' => $sales->firstWhere('id', $po->sale_id)?->sale_number,
+                    'ordered_on' => $po->sent_at?->format('D M j, Y'),
+                    'ordered_by' => $po->orderedBy?->name,
+                    'vendor_order_number' => $po->vendor_order_number,
+                    'expected_delivery' => $po->expected_delivery_date?->format('D M j, Y'),
+                    'fulfillment' => $po->fulfillment_method ? $po->fulfillment_label : null,
+                    'received' => $po->receivedSummary(),
+                    'still_to_receive' => $po->status === 'ordered' && $remaining !== null && $remaining > 0
+                        ? $po->items->filter(fn ($i) => $i->remainingQty() > 0)->map(fn ($i) => $i->item_name . ': ' . $i->remainingQty() . ' ' . $i->unit)->take(10)->values()->all()
+                        : null,
+                    'items' => $po->items->sortBy('sort_order')->take(15)->map(fn ($i) => trim($i->item_name . ' — ' . (float) $i->quantity . ' ' . $i->unit))->values()->all(),
+                    'more_items' => $po->items->count() > 15 ? $po->items->count() - 15 : null,
+                    'cost_total' => round($po->grand_total, 2),
+                ], fn ($v) => $v !== null && $v !== []);
+            })
+            ->values()
+            ->all();
     }
 
     // ── Customers ────────────────────────────────────────────────────────────
@@ -352,6 +402,9 @@ class LookupTools
             foreach ($detail['sales'] as $s) {
                 $wo = collect($s['work_orders'])->map(fn ($w) => "WO {$w['wo_number']} {$w['status']}" . ($w['scheduled'] ? " {$w['scheduled']}" : ''))->implode('; ');
                 $lines[] = "Sale {$s['sale_number']} · {$s['status']}" . ($wo ? " — {$wo}" : '');
+            }
+            if (is_array($detail['purchase_orders'] ?? null) && $detail['purchase_orders']) {
+                $lines[] = 'POs: ' . collect($detail['purchase_orders'])->map(fn ($p) => "{$p['po_number']} {$p['status']}" . (isset($p['vendor']) ? " ({$p['vendor']})" : ''))->implode('; ');
             }
             if ($detail['latest_measure']) {
                 $lines[] = 'Measure: ' . $detail['latest_measure']['status'] . ($detail['latest_measure']['scheduled_at'] ? ' ' . $detail['latest_measure']['scheduled_at'] : '');

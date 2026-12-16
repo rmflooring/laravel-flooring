@@ -709,7 +709,8 @@ class AgentToolRegistry
             [
                 'name' => 'get_opportunity',
                 'description' => 'Get the full current status of one job (opportunity) by its id: status, people, '
-                    . 'customers, latest measure, estimates, sales, work orders (installer and schedule) and pick '
+                    . 'customers, latest measure, estimates, sales, purchase orders (whether material was ordered, vendor, '
+                    . 'expected delivery, what has been received), work orders (installer and schedule) and pick '
                     . 'tickets (warehouse status, pickup or delivery date, where it is staged), the latest notes and '
                     . 'how many photos and documents it has. Use this for any '
                     . 'question about where a job is at, once you know which opportunity it is.',

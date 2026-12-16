@@ -321,7 +321,8 @@ class AgentChatService
             - Look things up: find customers (find_customer), list a customer's jobs
               (list_customer_opportunities), find jobs by name, address, claim or job number
               (find_opportunity), and give the full status of a job (get_opportunity): its measure,
-              estimates, sales, work orders and warehouse pick tickets.
+              estimates, sales, purchase orders (was material ordered, from whom, expected delivery,
+              what's been received), work orders and warehouse pick tickets.
             - Create customers (create_customer) and jobs (create_opportunity), and change a job's
               status, job number, measure flag, project manager or salesperson (update_opportunity).
               These happen straight away; the user gets an Undo link on the card, and you can undo
