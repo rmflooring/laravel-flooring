@@ -52,6 +52,17 @@ class ProcessAgentTask implements ShouldQueue
         or empty result, use request_clarification rather than guessing — do not call any
         other tool with an opportunity_id you're not certain of.
 
+        You can see attached photos and PDFs (up to 6 images and 2 PDFs per email; the list
+        in the message says which ones you can't see). Use them:
+        - A referral or work order PDF: take the customer, site address, claim number,
+          insurance company, adjuster, policy number, date of loss and PM from it for
+          create_opportunity / update_opportunity, the same as if they were in the email.
+        - Photos: pick the attach_images category from what they actually show (damage,
+          moisture readings, before, after, completion), not just the file name.
+        - A measure sheet or takeoff, when the email asks for an estimate: its rooms and
+          quantities are the lines to add (still only what's on it).
+        - Don't invent details you can't read clearly; leave them out or ask.
+
         Only call attach_images when the email is clearly about the opportunity already
         resolved for this task and contains photo attachments. Only call attach_document
         when the email contains a non-photo document attachment (PDF, Word doc, or
@@ -149,7 +160,7 @@ class ProcessAgentTask implements ShouldQueue
 
         $this->resolveOpportunity($task);
 
-        $userContent = $this->buildUserMessage($task);
+        $userContent = $this->withAttachmentContents($task, $this->buildUserMessage($task));
         $messages = [['role' => 'user', 'content' => $userContent]];
 
         $completedActions = [];
@@ -242,6 +253,50 @@ class ProcessAgentTask implements ShouldQueue
             $task->opportunity_id = $opportunities->first()->id;
             $task->save();
         }
+    }
+
+    /**
+     * Shows Claude the attached photos and PDFs themselves (as the Agent page does), so it
+     * can read a work order or measure sheet and see what photos show. Same limits as the
+     * page: 6 images, 2 PDFs (10 MB, 100 pages); the rest go by name only.
+     */
+    private function withAttachmentContents(AgentTask $task, string $text): string|array
+    {
+        $files = app(\App\Services\Agent\Command\AgentChatFileService::class);
+        $blocks = [];
+        $notShown = [];
+        $images = 0;
+        $pdfs = 0;
+
+        foreach ($task->attachments ?? [] as $i => $a) {
+            $mime = $a['mime_type'] ?? '';
+            $bytes = base64_decode($a['content_base64'] ?? '', true) ?: null;
+            $block = null;
+
+            if ($bytes && in_array($mime, \App\Models\AgentChatFile::IMAGE_TYPES, true) && $images < $files::MAX_IMAGES_SHOWN) {
+                $block = $files->imageBlockFromBytes($bytes, "task {$task->id} attachment {$i}");
+                $images += $block ? 1 : 0;
+            } elseif ($bytes && $mime === 'application/pdf' && $pdfs < $files::MAX_PDFS_SHOWN) {
+                $block = $files->pdfBlockFromBytes($bytes);
+                $pdfs += $block ? 1 : 0;
+            }
+
+            if ($block) {
+                $blocks[] = ['type' => 'text', 'text' => "Attachment [{$i}]: {$a['original_name']}"];
+                $blocks[] = $block;
+            } else {
+                $notShown[] = "[{$i}] {$a['original_name']}";
+            }
+        }
+
+        if (! $blocks) {
+            return $text;
+        }
+        if ($notShown) {
+            $text .= "\n\nYou can't see the contents of: " . implode(', ', $notShown) . '. Go by the file name and the email.';
+        }
+
+        return [['type' => 'text', 'text' => $text], ...$blocks];
     }
 
     private function buildUserMessage(AgentTask $task): string
