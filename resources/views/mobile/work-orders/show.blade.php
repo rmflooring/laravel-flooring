@@ -344,11 +344,16 @@
 
                 <p class="text-xs font-bold uppercase tracking-wide text-gray-400 dark:text-gray-500 mb-3">Select New Status</p>
 
+                @php $completeBlocked = $workOrder->status !== 'completed' ? $workOrder->completionBlockedReason() : null; @endphp
+                @error('status')
+                    <p class="mb-3 rounded-lg px-3 py-2 text-xs" style="background:#fef2f2;color:#b91c1c">{{ $message }}</p>
+                @enderror
                 <div class="grid grid-cols-2 gap-2 mb-4">
                     @foreach(\App\Models\WorkOrder::INSTALLER_STATUSES as $value => $label)
-                        <label class="relative cursor-pointer">
+                        @php $off = $value === 'completed' && $completeBlocked; @endphp
+                        <label class="relative {{ $off ? '' : 'cursor-pointer' }}" @if($off) style="opacity:.45" @endif>
                             <input type="radio" name="status" value="{{ $value }}"
-                                   {{ $workOrder->status === $value ? 'checked' : '' }}
+                                   {{ $workOrder->status === $value ? 'checked' : '' }} {{ $off ? 'disabled' : '' }}
                                    class="peer sr-only">
                             <div class="rounded-lg border-2 px-3 py-2.5 text-center text-xs font-semibold transition-colors
                                         border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-400
@@ -359,6 +364,9 @@
                         </label>
                     @endforeach
                 </div>
+                @if ($completeBlocked)
+                    <p class="-mt-2 mb-4 text-xs" style="color:#b45309">Completed opens on the install date ({{ $workOrder->scheduled_date->format('D M j') }}). If you finished early, ask the office to change the date.</p>
+                @endif
 
                 <div class="mb-4">
                     <label class="block text-xs font-bold uppercase tracking-wide text-gray-400 dark:text-gray-500 mb-1.5">

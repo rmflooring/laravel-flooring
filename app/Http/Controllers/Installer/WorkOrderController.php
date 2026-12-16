@@ -28,6 +28,11 @@ class WorkOrderController extends Controller
         $oldStatus = $workOrder->status;
         $newStatus = $request->input('status');
 
+        if ($newStatus === 'completed' && $oldStatus !== 'completed' && $workOrder->completionBlockedReason()) {
+            return back()->withErrors(['status' => 'This job can\'t be marked Completed before its install date ('
+                . $workOrder->scheduled_date->format('D M j') . '). If you finished early, ask the office to change the date.']);
+        }
+
         $workOrder->update([
             'status'          => $newStatus,
             'installer_notes' => $request->input('installer_notes') ?: $workOrder->installer_notes,

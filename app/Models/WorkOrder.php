@@ -88,6 +88,25 @@ class WorkOrder extends Model
 
     // ── Accessors ─────────────────────────────────────────────────
 
+    /**
+     * Why this work order can't be marked Completed, or null if it can: the install date
+     * (start date) is still in the future. Pass the date being saved when it's changing
+     * in the same form; with no date at all there's nothing to check against.
+     */
+    public function completionBlockedReason(?string $scheduledDate = null, bool $dateGiven = false): ?string
+    {
+        $date = $dateGiven
+            ? ($scheduledDate ? \Illuminate\Support\Carbon::parse($scheduledDate) : null)
+            : $this->scheduled_date;
+
+        if (! $date || $date->copy()->startOfDay()->lte(now()->startOfDay())) {
+            return null;
+        }
+
+        return 'This work order can\'t be marked Completed yet: the install date is '
+            . $date->format('D M j, Y') . ', which is in the future. If the job was done early, change the start date to the day it was done.';
+    }
+
     public function getStatusLabelAttribute(): string
     {
         return self::STATUS_LABELS[$this->status] ?? ucfirst($this->status);

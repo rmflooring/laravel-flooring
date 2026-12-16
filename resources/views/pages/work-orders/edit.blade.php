@@ -79,9 +79,16 @@
                         <select id="status" name="status" required
                                 class="block w-full max-w-xs rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:focus:border-blue-500">
                             @foreach (\App\Models\WorkOrder::STATUS_LABELS as $val => $label)
-                                <option value="{{ $val }}" {{ old('status', $workOrder->status) === $val ? 'selected' : '' }}>{{ $label }}</option>
+                                <option value="{{ $val }}" {{ old('status', $workOrder->status) === $val ? 'selected' : '' }}
+                                        @if ($val === 'completed') :disabled="installInFuture && '{{ $workOrder->status }}' !== 'completed'" @endif>{{ $label }}</option>
                             @endforeach
                         </select>
+                        <p x-show="installInFuture" x-cloak class="mt-2 text-xs" style="color:#b45309">
+                            Completed isn't available while the start date is in the future. If the job was done early, change the start date to the day it was done.
+                        </p>
+                        @error('status')
+                            <p class="mt-2 text-sm" style="color:#b91c1c">{{ $message }}</p>
+                        @enderror
                     </div>
                 </div>
 
@@ -503,6 +510,8 @@
         return {
             installerId:   '{{ old('installer_id', $workOrder->installer_id ?? '') }}',
             scheduledDate: '{{ old('scheduled_date', $workOrder->scheduled_date?->format('Y-m-d') ?? '') }}',
+            today: '{{ now()->format('Y-m-d') }}',
+            get installInFuture() { return !!this.scheduledDate && this.scheduledDate > this.today; },
             syncCalendar:  {{ old('sync_calendar', '1') }} !== '0',
         };
     }

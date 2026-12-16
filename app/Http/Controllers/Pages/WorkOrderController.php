@@ -493,6 +493,14 @@ class WorkOrderController extends Controller
             }
         }
 
+        // Enforce: can't be completed before the install date (checked against the date being saved).
+        // Only when it's becoming Completed, or a Completed WO's date moves, so other edits still save.
+        if ($data['status'] === 'completed'
+            && ($workOrder->status !== 'completed' || ($data['scheduled_date'] ?? null) !== $workOrder->scheduled_date?->format('Y-m-d'))
+            && ($reason = $workOrder->completionBlockedReason($data['scheduled_date'] ?? null, true))) {
+            return back()->withInput()->withErrors(['status' => $reason]);
+        }
+
         // Enforce: scheduled requires installer + date
         if ($data['status'] === 'scheduled' && $workOrder->status === 'created') {
             if (empty($data['installer_id']) || empty($data['scheduled_date'])) {
