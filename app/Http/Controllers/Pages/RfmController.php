@@ -3,22 +3,14 @@
 namespace App\Http\Controllers\Pages;
 
 use App\Http\Controllers\Controller;
-use App\Mail\RfmCreatedMail;
-use App\Mail\RfmUpdatedMail;
 use App\Models\Employee;
-use App\Models\MicrosoftAccount;
 use App\Models\Installer;
-use App\Models\MicrosoftCalendar;
 use App\Models\Opportunity;
 use App\Models\Rfm;
 use App\Models\Setting;
-use App\Services\CalendarTemplateService;
-use App\Services\GraphCalendarService;
-use App\Services\SmsService;
-use App\Services\SmsTemplateService;
+use App\Services\RfmBookingService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
 
 class RfmController extends Controller
 {
@@ -111,123 +103,7 @@ class RfmController extends Controller
             'special_instructions'=> ['nullable', 'string'],
         ], [], ['flooring_type' => 'type', 'flooring_type.*' => 'type']);
 
-        $notifyEstimator    = $request->boolean('notify_estimator', false);
-        $notifyPm           = $request->boolean('notify_pm', false);
-        $smsNotifyEstimator = $request->boolean('sms_notify_estimator', false);
-        $smsNotifyPm        = $request->boolean('sms_notify_pm', false);
-        $smsNotifyCustomer  = $request->boolean('sms_notify_customer', false);
-        $notifyInstaller    = $request->boolean('notify_installer', false);
-        $smsNotifyInstaller = $request->boolean('sms_notify_installer', false);
-
-        $rfm = Rfm::create([
-            'opportunity_id'      => $opportunity->id,
-            'estimator_id'        => $data['estimator_id'],
-            'installer_id'        => $data['installer_id'] ?? null,
-            'parent_customer_id'  => $opportunity->parent_customer_id,
-            'job_site_customer_id'=> $opportunity->job_site_customer_id,
-            'flooring_type'       => $data['flooring_type'],
-            'scheduled_at'        => $data['scheduled_at'],
-            'site_address'        => $data['site_address'] ?? null,
-            'site_address2'       => $data['site_address2'] ?? null,
-            'site_city'           => $data['site_city'] ?? null,
-            'site_province'       => $data['site_province'] ?? null,
-            'site_postal_code'    => $data['site_postal_code'] ?? null,
-            'special_instructions'=> $data['special_instructions'] ?? null,
-            'status'              => 'pending',
-        ]);
-
-        // Booking an RFM means the opportunity no longer needs one queued up, and — if it's
-        // still fresh — is now waiting on the site visit. Don't regress a status a user
-        // already pushed further along (e.g. booking a re-measure on an in-progress job).
-        $opportunity->update([
-            'requires_rfm' => false,
-            'status' => $opportunity->status === 'New' ? 'Awaiting Site Measure' : $opportunity->status,
-        ]);
-
-        // --- MS365 Calendar Event (best-effort, never blocks the save) ---
-        $this->syncCalendarCreate($rfm, $opportunity);
-        // --- end calendar ---
-
-        // --- Email notification (best-effort, never blocks the save) ---
-        try {
-            $rfm->load(['estimator', 'installer']);
-            $opportunity->load(['parentCustomer', 'jobSiteCustomer', 'projectManager']);
-            $includeCalendarInvite = (bool) Setting::get('rfm_email_calendar_invite', '0');
-            (new RfmCreatedMail($rfm, $opportunity, $notifyEstimator, $notifyPm, $includeCalendarInvite, $notifyInstaller && $rfm->installer_id))->send();
-        } catch (\Throwable $e) {
-            Log::error('[RFM] Email notification failed', [
-                'rfm_id' => $rfm->id,
-                'error'  => $e->getMessage(),
-            ]);
-        }
-        // --- end email ---
-
-        // --- SMS notification (best-effort, never blocks the save) ---
-        if (Setting::get('sms_notify_rfm_booked')) {
-            try {
-                $rfm->loadMissing(['estimator', 'installer']);
-                $opportunity->loadMissing(['parentCustomer', 'jobSiteCustomer', 'projectManager']);
-
-                $estimator       = $rfm->estimator;
-                $pm              = $opportunity->projectManager;
-                $jobSiteCustomer = $opportunity->jobSiteCustomer;
-                $customerName    = $opportunity->jobSiteOrParentName() ?: 'Customer';
-                $estimatorName = $estimator ? trim($estimator->first_name . ' ' . $estimator->last_name) : '';
-                $installer     = $rfm->installer;
-                $installerName = $installer ? ($installer->contact_name ?: $installer->company_name ?: '') : '';
-                $fullAddress   = implode(', ', array_filter([
-                    $rfm->site_address, $rfm->site_address2, $rfm->site_city, $rfm->site_province, $rfm->site_postal_code,
-                ]));
-                $scheduled     = \Carbon\Carbon::parse($rfm->scheduled_at);
-
-                $vars = [
-                    'customer_name'        => $customerName,
-                    'rfm_date'             => $scheduled->format('M j, Y'),
-                    'rfm_time'             => $scheduled->format('g:ia'),
-                    'site_address'         => $fullAddress,
-                    'special_instructions' => $rfm->special_instructions ?? '',
-                    'estimator_name'       => $estimatorName,
-                    'estimator_first_name' => explode(' ', trim($estimatorName))[0],
-                    'pm_name'              => $pm?->name ?? '',
-                    'pm_first_name'        => explode(' ', trim($pm?->name ?? ''))[0],
-                    'installer_name'       => $installerName,
-                    'installer_first_name' => explode(' ', trim($installerName))[0],
-                    'rfm_link'             => route('mobile.rfms.show', $rfm->id),
-                ];
-
-                $recipients   = array_filter(explode(',', Setting::get('sms_rfm_booked_to', 'estimator,pm,installer')));
-                $sms          = new SmsService();
-                $tpl          = new SmsTemplateService();
-                $body         = $tpl->renderTemplate('rfm_booked', $vars);
-                $bodyCustomer = $tpl->renderTemplate('rfm_booked_customer', $vars);
-
-                if ($smsNotifyEstimator && in_array('estimator', $recipients) && $estimator?->phone) {
-                    $sms->send($estimator->phone, $body, 'rfm_booked', $rfm);
-                }
-
-                if ($smsNotifyPm && in_array('pm', $recipients) && $pm?->mobile) {
-                    $sms->send($pm->mobile, $body, 'rfm_booked', $rfm);
-                }
-
-                $installerPhone = $installer?->mobile ?: $installer?->phone;
-                if ($smsNotifyInstaller && in_array('installer', $recipients) && $installerPhone) {
-                    $sms->send($installerPhone, $tpl->renderTemplate('rfm_booked_installer', $vars), 'rfm_booked_installer', $rfm);
-                }
-
-                if ($smsNotifyCustomer && in_array('customer', $recipients) && !$jobSiteCustomer?->sms_opted_out) {
-                    $phone = $jobSiteCustomer?->mobile ?? $jobSiteCustomer?->phone ?? null;
-                    if ($phone) {
-                        $sms->send($phone, $bodyCustomer, 'rfm_booked_customer', $rfm);
-                    }
-                }
-            } catch (\Throwable $e) {
-                Log::error('[RFM SMS] booked send failed', [
-                    'rfm_id' => $rfm->id,
-                    'error'  => $e->getMessage(),
-                ]);
-            }
-        }
-        // --- end SMS ---
+        app(RfmBookingService::class)->create($opportunity, $data, $this->notifyFlags($request));
 
         return redirect()
             ->route('pages.opportunities.show', $opportunity->id)
@@ -306,162 +182,8 @@ class RfmController extends Controller
             'special_instructions'=> ['nullable', 'string'],
         ], [], ['flooring_type' => 'type', 'flooring_type.*' => 'type']);
 
-        $notifyEstimator    = $request->boolean('notify_estimator', false);
-        $notifyPm           = $request->boolean('notify_pm', false);
-        $smsNotifyEstimator = $request->boolean('sms_notify_estimator', false);
-        $smsNotifyPm        = $request->boolean('sms_notify_pm', false);
-        $smsNotifyCustomer  = $request->boolean('sms_notify_customer', false);
-        $notifyInstaller    = $request->boolean('notify_installer', false);
-        $smsNotifyInstaller = $request->boolean('sms_notify_installer', false);
-
-        // Snapshot values before save for change detection
-        $oldEstimatorName = $rfm->estimator
-            ? trim($rfm->estimator->first_name . ' ' . $rfm->estimator->last_name)
-            : '—';
-        $oldInstallerName = $rfm->installer ? $rfm->installer->company_name : '—';
-        $oldScheduled  = $rfm->scheduled_at->format('M j, Y g:i A');
-        $oldAddress    = $rfm->site_address ?? '';
-        $oldCity       = $rfm->site_city ?? '';
-        $oldPostal     = $rfm->site_postal_code ?? '';
-        $oldProvince   = $rfm->site_province ?? '';
-
-        $rfm->update($data);
-
-        // If scheduled_at changed, clear the reminder stamp so it fires again for the new date
-        $newScheduledRaw = \Carbon\Carbon::parse($data['scheduled_at'])->format('M j, Y g:i A');
-        if ($oldScheduled !== $newScheduledRaw) {
-            $rfm->update(['sms_reminder_sent_at' => null]);
-        }
-
-        $rfm->load(['estimator', 'installer']);
-
-        // Build change list
-        $changes = [];
-
-        $newEstimatorName = $rfm->estimator
-            ? trim($rfm->estimator->first_name . ' ' . $rfm->estimator->last_name)
-            : '—';
-        if ($oldEstimatorName !== $newEstimatorName) {
-            $changes['Estimator'] = ['from' => $oldEstimatorName, 'to' => $newEstimatorName];
-        }
-
-        $newInstallerName = $rfm->installer ? $rfm->installer->company_name : '—';
-        if ($oldInstallerName !== $newInstallerName) {
-            $changes['Installer'] = ['from' => $oldInstallerName, 'to' => $newInstallerName];
-        }
-
-        $newScheduled = $rfm->scheduled_at->format('M j, Y g:i A');
-        if ($oldScheduled !== $newScheduled) {
-            $changes['Scheduled'] = ['from' => $oldScheduled, 'to' => $newScheduled];
-        }
-
-        $newAddress = $data['site_address'] ?? '';
-        if ($oldAddress !== $newAddress) {
-            $changes['Street Address'] = ['from' => $oldAddress ?: '—', 'to' => $newAddress ?: '—'];
-        }
-
-        $newCity = $data['site_city'] ?? '';
-        if ($oldCity !== $newCity) {
-            $changes['City'] = ['from' => $oldCity ?: '—', 'to' => $newCity ?: '—'];
-        }
-
-        $newProvince = $data['site_province'] ?? '';
-        if ($oldProvince !== $newProvince) {
-            $changes['Province'] = ['from' => $oldProvince ?: '—', 'to' => $newProvince ?: '—'];
-        }
-
-        $newPostal = $data['site_postal_code'] ?? '';
-        if ($oldPostal !== $newPostal) {
-            $changes['Postal Code'] = ['from' => $oldPostal ?: '—', 'to' => $newPostal ?: '—'];
-        }
-
-        // --- Email notification (best-effort, never blocks the save) ---
-        $notifyInstaller = $notifyInstaller && $rfm->installer_id;
-
-        if ($notifyEstimator || $notifyPm || $notifyInstaller) {
-            try {
-                $opportunity->load(['parentCustomer', 'jobSiteCustomer', 'projectManager']);
-                $includeCalendarInvite = (bool) Setting::get('rfm_email_calendar_invite', '0');
-                (new RfmUpdatedMail($rfm, $opportunity, $changes, $notifyEstimator, $notifyPm, $includeCalendarInvite, $notifyInstaller))->send();
-            } catch (\Throwable $e) {
-                Log::error('[RFM] Update email notification failed', [
-                    'rfm_id' => $rfm->id,
-                    'error'  => $e->getMessage(),
-                ]);
-            }
-        }
-        // --- end email ---
-
-        // --- SMS notification (best-effort, never blocks the save) ---
-        if (Setting::get('sms_notify_rfm_updated')) {
-            try {
-                $rfm->loadMissing(['estimator', 'installer']);
-                $opportunity->loadMissing(['parentCustomer', 'jobSiteCustomer', 'projectManager']);
-
-                $estimator       = $rfm->estimator;
-                $pm              = $opportunity->projectManager;
-                $jobSiteCustomer = $opportunity->jobSiteCustomer;
-                $customerName    = $opportunity->jobSiteOrParentName() ?: 'Customer';
-                $estimatorName = $estimator ? trim($estimator->first_name . ' ' . $estimator->last_name) : '';
-                $installer     = $rfm->installer;
-                $installerName = $installer ? ($installer->contact_name ?: $installer->company_name ?: '') : '';
-                $fullAddress   = implode(', ', array_filter([
-                    $rfm->site_address, $rfm->site_address2, $rfm->site_city, $rfm->site_province, $rfm->site_postal_code,
-                ]));
-                $scheduled     = \Carbon\Carbon::parse($rfm->scheduled_at);
-
-                $vars = [
-                    'customer_name'        => $customerName,
-                    'rfm_date'             => $scheduled->format('M j, Y'),
-                    'rfm_time'             => $scheduled->format('g:ia'),
-                    'site_address'         => $fullAddress,
-                    'special_instructions' => $rfm->special_instructions ?? '',
-                    'estimator_name'       => $estimatorName,
-                    'estimator_first_name' => explode(' ', trim($estimatorName))[0],
-                    'pm_name'              => $pm?->name ?? '',
-                    'pm_first_name'        => explode(' ', trim($pm?->name ?? ''))[0],
-                    'installer_name'       => $installerName,
-                    'installer_first_name' => explode(' ', trim($installerName))[0],
-                    'rfm_link'             => route('mobile.rfms.show', $rfm->id),
-                ];
-
-                $recipients   = array_filter(explode(',', Setting::get('sms_rfm_updated_to', 'estimator,pm,installer')));
-                $sms          = new SmsService();
-                $tpl          = new SmsTemplateService();
-                $body         = $tpl->renderTemplate('rfm_updated', $vars);
-                $bodyCustomer = $tpl->renderTemplate('rfm_updated_customer', $vars);
-
-                if ($smsNotifyEstimator && in_array('estimator', $recipients) && $estimator?->phone) {
-                    $sms->send($estimator->phone, $body, 'rfm_updated', $rfm);
-                }
-
-                if ($smsNotifyPm && in_array('pm', $recipients) && $pm?->mobile) {
-                    $sms->send($pm->mobile, $body, 'rfm_updated', $rfm);
-                }
-
-                $installerPhone = $installer?->mobile ?: $installer?->phone;
-                if ($smsNotifyInstaller && in_array('installer', $recipients) && $installerPhone) {
-                    $sms->send($installerPhone, $tpl->renderTemplate('rfm_updated_installer', $vars), 'rfm_updated_installer', $rfm);
-                }
-
-                if ($smsNotifyCustomer && in_array('customer', $recipients) && !$jobSiteCustomer?->sms_opted_out) {
-                    $phone = $jobSiteCustomer?->mobile ?? $jobSiteCustomer?->phone ?? null;
-                    if ($phone) {
-                        $sms->send($phone, $bodyCustomer, 'rfm_updated_customer', $rfm);
-                    }
-                }
-            } catch (\Throwable $e) {
-                Log::error('[RFM SMS] updated send failed', [
-                    'rfm_id' => $rfm->id,
-                    'error'  => $e->getMessage(),
-                ]);
-            }
-        }
-        // --- end SMS ---
-
-        // --- MS365 Calendar sync (best-effort, never blocks the save) ---
-        $this->syncCalendarUpdate($rfm, $opportunity);
-        // --- end calendar ---
+        $rfm->setRelation('opportunity', $opportunity);
+        app(RfmBookingService::class)->update($rfm, $data, $this->notifyFlags($request));
 
         return redirect()
             ->route('pages.opportunities.show', $opportunity->id)
@@ -476,16 +198,8 @@ class RfmController extends Controller
             'status' => ['required', 'string', 'in:' . implode(',', Rfm::STATUSES)],
         ]);
 
-        $rfm->update(['status' => $request->input('status')]);
-
-        // Sync MS365 calendar event based on new status (best-effort)
-        $newStatus = $request->input('status');
-        if (in_array($newStatus, ['cancelled', 'completed'])) {
-            $this->syncCalendarDelete($rfm);
-        } else {
-            // confirmed / pending — update the existing event (or create if missing)
-            $this->syncCalendarUpdate($rfm, $opportunity);
-        }
+        $rfm->setRelation('opportunity', $opportunity);
+        app(RfmBookingService::class)->setStatus($rfm, $request->input('status'));
 
         return back()->with('success', 'RFM status updated.');
     }
@@ -496,7 +210,7 @@ class RfmController extends Controller
     {
         abort_if($rfm->opportunity_id !== $opportunity->id, 404);
 
-        $this->syncCalendarDelete($rfm);
+        app(RfmBookingService::class)->syncCalendarDelete($rfm);
         $rfm->delete();
 
         return redirect()
@@ -508,212 +222,24 @@ class RfmController extends Controller
     {
         abort_if($rfm->opportunity_id !== $opportunity->id, 404);
 
-        $this->syncCalendarDelete($rfm);
-
-        // Remove the local CalendarEvent record if present
-        if ($rfm->calendar_event_id) {
-            \App\Models\CalendarEvent::find($rfm->calendar_event_id)?->delete();
-        }
-
-        $rfm->forceDelete();
+        app(RfmBookingService::class)->forceDelete($rfm);
 
         return redirect()
             ->route('pages.opportunities.show', $opportunity->id)
             ->with('success', 'RFM permanently deleted.');
     }
 
-    // ── Calendar helpers ─────────────────────────────────────────────
-
-    private function buildRfmEventData(Rfm $rfm, Opportunity $opportunity): array
+    /** The form's notify checkboxes, in RfmBookingService's terms. */
+    private function notifyFlags(Request $request): array
     {
-        $rfm->loadMissing(['estimator', 'installer']);
-        $opportunity->loadMissing(['parentCustomer', 'jobSiteCustomer', 'projectManager']);
-
-        $customerName  = $opportunity->jobSiteOrParentName() ?: 'Unknown Customer';
-        $parentName    = $opportunity->parentCustomer?->company_name
-            ?: $opportunity->parentCustomer?->name
-            ?: '';
-        $estimatorName = $rfm->estimator
-            ? trim($rfm->estimator->first_name . ' ' . $rfm->estimator->last_name)
-            : null;
-        $flooringLabel = implode(' / ', (array) $rfm->flooring_type);
-        $fullAddress   = implode(', ', array_filter([
-            $rfm->site_address,
-            $rfm->site_address2,
-            $rfm->site_city,
-            $rfm->site_province,
-            $rfm->site_postal_code,
-        ]));
-        $pmName = $opportunity->projectManager?->name ?? '';
-
-        $vars = [
-            'customer_name'        => $customerName,
-            'parent_customer_name' => $parentName,
-            'estimator_name'       => $estimatorName ?? '',
-            'job_number'           => $opportunity->job_no ?? '',
-            'flooring_type'        => $flooringLabel,
-            'site_address'         => $fullAddress,
-            'special_instructions' => $rfm->special_instructions ?? '',
-            'pm_name'              => $pmName,
-            'pm_first_name'        => explode(' ', trim($pmName))[0],
-        ];
-
-        $start    = \Carbon\Carbon::parse($rfm->scheduled_at);
-        $rendered = app(CalendarTemplateService::class)->renderTemplate('rfm_calendar', $vars);
-
-        $attendees = [];
-        if ($rfm->estimator && !empty($rfm->estimator->email)) {
-            $attendees[] = [
-                'name'  => $estimatorName,
-                'email' => $rfm->estimator->email,
-            ];
-        }
-        if ($rfm->installer && !empty($rfm->installer->email)) {
-            $attendees[] = [
-                'name'  => $rfm->installer->contact_name ?: $rfm->installer->company_name,
-                'email' => $rfm->installer->email,
-            ];
-        }
-
         return [
-            'title'     => $rendered['title'],
-            'start'     => $start,
-            'end'       => $start->copy()->addHours(2),
-            'location'  => $fullAddress ?: null,
-            'notes'     => $rendered['notes'],
-            'attendees' => $attendees,
+            'email_estimator' => $request->boolean('notify_estimator'),
+            'email_pm'        => $request->boolean('notify_pm'),
+            'email_installer' => $request->boolean('notify_installer'),
+            'sms_estimator'   => $request->boolean('sms_notify_estimator'),
+            'sms_pm'          => $request->boolean('sms_notify_pm'),
+            'sms_installer'   => $request->boolean('sms_notify_installer'),
+            'sms_customer'    => $request->boolean('sms_notify_customer'),
         ];
-    }
-
-    private function syncCalendarUpdate(Rfm $rfm, Opportunity $opportunity): void
-    {
-        if (empty($rfm->calendar_event_id)) {
-            // No existing event — try to create one now
-            $this->syncCalendarCreate($rfm, $opportunity);
-            return;
-        }
-
-        try {
-            $rfm->loadMissing(['calendarEvent.externalLink']);
-
-            $link = $rfm->calendarEvent?->externalLink;
-            if (! $link) {
-                Log::warning('[RFM] No ExternalEventLink found — creating a fresh calendar event', ['rfm_id' => $rfm->id]);
-                $this->syncCalendarCreate($rfm, $opportunity);
-                return;
-            }
-
-            $account = MicrosoftAccount::find($link->microsoft_account_id);
-            if (! $account) {
-                Log::warning('[RFM] Microsoft account not found for calendar update', ['rfm_id' => $rfm->id, 'account_id' => $link->microsoft_account_id]);
-                session()->flash('warning', 'RFM saved, but the Microsoft account linked to this calendar event could not be found.');
-                return;
-            }
-
-            $eventData = $this->buildRfmEventData($rfm, $opportunity);
-            $service   = new GraphCalendarService();
-            $service->updateEvent($account, $link, $eventData);
-
-            $rfm->calendarEvent?->update([
-                'title'       => $eventData['title'],
-                'starts_at'   => $eventData['start'],
-                'ends_at'     => $eventData['end'],
-                'location'    => $eventData['location'],
-                'description' => $eventData['notes'],
-            ]);
-
-            Log::info('[RFM] Calendar event updated', ['rfm_id' => $rfm->id]);
-        } catch (\Throwable $e) {
-            Log::error('[RFM] Calendar event update failed', [
-                'rfm_id' => $rfm->id,
-                'error'  => $e->getMessage(),
-            ]);
-            session()->flash('warning', 'RFM saved, but the calendar event could not be updated. Your Microsoft 365 connection may have expired — check Settings → Integrations to reconnect.');
-        }
-    }
-
-    private function syncCalendarDelete(Rfm $rfm): void
-    {
-        if (empty($rfm->calendar_event_id)) {
-            return;
-        }
-
-        try {
-            $rfm->loadMissing(['calendarEvent.externalLink']);
-
-            $link = $rfm->calendarEvent?->externalLink;
-            if (! $link) {
-                return;
-            }
-
-            $account = MicrosoftAccount::find($link->microsoft_account_id);
-            if (! $account) {
-                return;
-            }
-
-            $service = new GraphCalendarService();
-            $service->deleteEvent($account, $link);
-
-            Log::info('[RFM] Calendar event deleted', ['rfm_id' => $rfm->id]);
-        } catch (\Throwable $e) {
-            Log::error('[RFM] Calendar event deletion failed', [
-                'rfm_id' => $rfm->id,
-                'error'  => $e->getMessage(),
-            ]);
-        }
-    }
-
-    private function syncCalendarCreate(Rfm $rfm, Opportunity $opportunity): void
-    {
-        try {
-            $account = MicrosoftAccount::where('user_id', auth()->id())
-                ->where('is_connected', true)
-                ->first();
-
-            if (! $account) {
-                Log::info('[RFM] No connected Microsoft account for user — skipping calendar event', [
-                    'rfm_id'  => $rfm->id,
-                    'user_id' => auth()->id(),
-                ]);
-                return;
-            }
-
-            $calendar = MicrosoftCalendar::where('microsoft_account_id', $account->id)
-                ->where('group_id', 'b8483c56-fc4b-4734-8011-335b88c7e4ad')
-                ->first();
-
-            if (! $calendar) {
-                Log::warning('[RFM] RM–RFM/Measures calendar not found for account', [
-                    'rfm_id'     => $rfm->id,
-                    'account_id' => $account->id,
-                ]);
-                return;
-            }
-
-            $eventData   = $this->buildRfmEventData($rfm, $opportunity);
-            $service     = new GraphCalendarService();
-            $externalId  = $service->createEvent($account, $calendar, $eventData);
-            $localEvent  = $service->persistLocalEvent(
-                $account,
-                $calendar,
-                $externalId,
-                $eventData,
-                Rfm::class,
-                $rfm->id
-            );
-
-            $rfm->update([
-                'microsoft_calendar_id' => $calendar->id,
-                'calendar_event_id'     => $localEvent->id,
-            ]);
-
-            Log::info('[RFM] Calendar event created', ['rfm_id' => $rfm->id]);
-        } catch (\Throwable $e) {
-            Log::error('[RFM] Calendar event creation failed', [
-                'rfm_id' => $rfm->id,
-                'error'  => $e->getMessage(),
-            ]);
-            session()->flash('warning', 'RFM saved, but the calendar event could not be created. Your Microsoft 365 connection may have expired — check Settings → Integrations to reconnect.');
-        }
     }
 }

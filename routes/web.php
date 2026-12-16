@@ -279,8 +279,18 @@ Route::prefix('admin')
                 ->name('settings.agent');
             Route::put('/settings/agent', [\App\Http\Controllers\Admin\AgentSettingsController::class, 'update'])
                 ->name('settings.agent.update');
+            Route::post('/settings/agent/senders', [\App\Http\Controllers\Admin\AgentEmailSenderController::class, 'store'])
+                ->name('settings.agent.senders.store');
+            Route::put('/settings/agent/senders/{sender}', [\App\Http\Controllers\Admin\AgentEmailSenderController::class, 'update'])
+                ->name('settings.agent.senders.update');
+            Route::delete('/settings/agent/senders/{sender}', [\App\Http\Controllers\Admin\AgentEmailSenderController::class, 'destroy'])
+                ->name('settings.agent.senders.destroy');
 
             // AI Agent System — task dashboard
+            Route::get('/agent/activity', [\App\Http\Controllers\Admin\AgentActivityController::class, 'activity'])
+                ->name('agent.activity');
+            Route::get('/agent/usage', [\App\Http\Controllers\Admin\AgentActivityController::class, 'usage'])
+                ->name('agent.usage');
             Route::get('/agent/tasks', [\App\Http\Controllers\Admin\AgentTaskController::class, 'index'])
                 ->name('agent.tasks.index');
             Route::get('/agent/tasks/{agentTask}', [\App\Http\Controllers\Admin\AgentTaskController::class, 'show'])
@@ -915,6 +925,18 @@ Route::prefix('pages')
         Route::resource('opportunities', OpportunityController::class);
         Route::post('opportunities/{opportunity}/deactivate', [OpportunityController::class, 'deactivate'])
             ->name('opportunities.deactivate');
+
+        // Agent page — staff ask Claude to look things up (and later do things) in FM.
+        // Every tool re-checks the user's own permissions; this gate is just the page.
+        Route::middleware('role_or_permission:admin|view opportunities')->group(function () {
+            Route::get('agent', [\App\Http\Controllers\Pages\AgentController::class, 'index'])->name('agent.index');
+            Route::post('agent/send', [\App\Http\Controllers\Pages\AgentController::class, 'send'])->name('agent.send');
+            Route::get('agent/chats/{agentChat}', [\App\Http\Controllers\Pages\AgentController::class, 'show'])->name('agent.show');
+            Route::post('agent/chats/{agentChat}/archive', [\App\Http\Controllers\Pages\AgentController::class, 'archive'])->name('agent.archive');
+            Route::post('agent/chats/{agentChat}/unarchive', [\App\Http\Controllers\Pages\AgentController::class, 'unarchive'])->name('agent.unarchive');
+            Route::post('agent/actions/{agentAction}/undo', [\App\Http\Controllers\Pages\AgentController::class, 'undo'])->name('agent.actions.undo');
+            Route::get('agent/files/{agentChatFile}', [\App\Http\Controllers\Pages\AgentController::class, 'file'])->name('agent.files.show');
+        });
 
         // Staff knowledge chat agent — open to any authenticated staff member; actual
         // scoping (which tools, which knowledge entries) happens per-call server-side.

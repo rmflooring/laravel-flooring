@@ -408,4 +408,335 @@ class AgentToolRegistry
             ],
         ];
     }
+
+    /**
+     * Tools for the Agent page: lookups plus creating/updating customers and
+     * opportunities. The executing services re-check the user's own permissions on
+     * every call.
+     */
+    public static function forCommand(): array
+    {
+        return [
+            [
+                'name' => 'find_customer',
+                'description' => 'Search customers by name, company, phone number, email, address or claim number. '
+                    . 'Returns up to 8 matches, each with its id, whether it is a parent customer or a job site '
+                    . '(job sites sit under a parent customer), contact details, address, how many opportunities '
+                    . 'it has and the 3 most recent. Use this when the user names a person or company, or gives a '
+                    . 'phone/email. To list a customer\'s jobs, follow up with list_customer_opportunities.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'query' => [
+                            'type' => 'string',
+                            'description' => 'Name, company, phone number, email, street address or claim number.',
+                        ],
+                    ],
+                    'required' => ['query'],
+                ],
+            ],
+            [
+                'name' => 'find_opportunity',
+                'description' => 'Find jobs (opportunities) by client name, job site address, insurance claim number '
+                    . 'or job number. Returns up to 15 matches ranked by match_score (0-1), each with its id, job '
+                    . 'number, status, job site, parent customer, address and project manager. Give whatever the '
+                    . 'user mentioned; at least one field is required.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'client_name' => ['type' => 'string', 'description' => 'Customer, homeowner or company name.'],
+                        'address' => ['type' => 'string', 'description' => 'Job site street address and/or city.'],
+                        'claim_number' => ['type' => 'string', 'description' => 'Insurance claim number.'],
+                        'job_no' => ['type' => 'string', 'description' => 'Job number as written on the opportunity.'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'list_customer_opportunities',
+                'description' => 'List one customer\'s jobs (opportunities), newest first, where the customer is '
+                    . 'either the parent customer or the job site. Optionally only one status. Returns the total, '
+                    . 'a count per status, and the jobs themselves. The jobs are shown to the user as cards in the '
+                    . 'same order, so list them in that order when you mention them.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'customer_id' => ['type' => 'integer', 'description' => 'The customer id (from find_customer).'],
+                        'status' => [
+                            'type' => 'string',
+                            'description' => 'Only jobs with this exact status, e.g. New, Approved, Estimate Sent, '
+                                . 'Awaiting Site Measure, In Progress, Lost, Closed.',
+                        ],
+                        'limit' => ['type' => 'integer', 'description' => 'How many to return, newest first (default 10, max 25).'],
+                    ],
+                    'required' => ['customer_id'],
+                ],
+            ],
+            [
+                'name' => 'create_customer',
+                'description' => 'Create a customer. Needs a name or company name AND at least one phone, mobile or '
+                    . 'email; ask the user for whatever is missing rather than inventing it. To create a job site '
+                    . '(the place the work is done, e.g. a homeowner on an insurance job), pass the parent '
+                    . 'customer\'s id as parent_customer_id. The tool first checks for existing customers with the '
+                    . 'same phone, email or a very similar name; if it finds any it creates nothing and returns them '
+                    . '(shown to the user as cards). Then ask the user whether to use one of those or create a new '
+                    . 'one, and only call again with confirmed_new=true if they say create new. Takes effect '
+                    . 'immediately; the user gets an Undo link.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'name' => ['type' => 'string', 'description' => 'Person\'s full name.'],
+                        'company_name' => ['type' => 'string', 'description' => 'Company name, if a business.'],
+                        'phone' => ['type' => 'string'],
+                        'mobile' => ['type' => 'string'],
+                        'email' => ['type' => 'string'],
+                        'address' => ['type' => 'string', 'description' => 'Street address only (no city).'],
+                        'city' => ['type' => 'string'],
+                        'province' => ['type' => 'string', 'description' => 'Defaults to BC when an address is given.'],
+                        'postal_code' => ['type' => 'string'],
+                        'customer_type' => [
+                            'type' => 'string',
+                            'enum' => ['individual', 'company', 'restoration', 'builder', 'property_manager'],
+                            'description' => 'For parent customers only. Default individual.',
+                        ],
+                        'parent_customer_id' => ['type' => 'integer', 'description' => 'Makes this a job site under that parent customer.'],
+                        'claim_number' => ['type' => 'string', 'description' => 'Insurance claim number (job sites).'],
+                        'insurance_company' => ['type' => 'string'],
+                        'adjuster' => ['type' => 'string'],
+                        'policy_number' => ['type' => 'string'],
+                        'dol' => ['type' => 'string', 'description' => 'Date of loss, for insurance jobs.'],
+                        'confirmed_new' => ['type' => 'boolean', 'description' => 'Only true after the user chose to create a new customer over the possible matches.'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'create_opportunity',
+                'description' => 'Create a job (opportunity) for an existing parent customer, optionally with a job '
+                    . 'site customer under it. Find or create the customers first. Status defaults to New, '
+                    . 'requires_measure to true, and the salesperson to Marco Bruni unless the user names someone. '
+                    . 'If the customer already has an open opportunity from the last 60 days (or the job number is '
+                    . 'already used), it creates nothing and returns those; ask the user and only call again with '
+                    . 'confirmed_new=true if they want a new one. Takes effect immediately; the user gets an Undo link.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'parent_customer_id' => ['type' => 'integer', 'description' => 'Who we bill (a parent customer, not a job site).'],
+                        'job_site_customer_id' => ['type' => 'integer', 'description' => 'Where the work is: a job site under the parent, or the parent itself for a homeowner job.'],
+                        'job_no' => ['type' => 'string', 'description' => 'The job number, if the user gave one (often the insurer\'s file number).'],
+                        'status' => ['type' => 'string', 'enum' => \App\Services\Agent\Command\WriteTools::STATUSES],
+                        'requires_measure' => ['type' => 'boolean', 'description' => 'Whether a site measure (RFM) is needed. Default true.'],
+                        'project_manager_name' => ['type' => 'string', 'description' => 'The parent customer\'s project manager, e.g. a restoration company PM.'],
+                        'sales_person_name' => ['type' => 'string', 'description' => 'Only if the user names a salesperson. Default Marco Bruni.'],
+                        'confirmed_new' => ['type' => 'boolean', 'description' => 'Only true after the user chose to create a new one over the existing matches.'],
+                    ],
+                    'required' => ['parent_customer_id'],
+                ],
+            ],
+            [
+                'name' => 'update_opportunity',
+                'description' => 'Change an existing opportunity: status (with a reason for Lost or Closed), job '
+                    . 'number, whether it needs a measure, project manager, or salesperson. Only pass the fields '
+                    . 'to change. A job with active sales can\'t be marked Lost. Takes effect immediately; the user '
+                    . 'gets an Undo link.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'opportunity_id' => ['type' => 'integer'],
+                        'status' => ['type' => 'string', 'enum' => \App\Services\Agent\Command\WriteTools::STATUSES],
+                        'status_reason' => ['type' => 'string', 'description' => 'Why it was lost or closed.'],
+                        'job_no' => ['type' => 'string'],
+                        'requires_measure' => ['type' => 'boolean'],
+                        'project_manager_name' => ['type' => 'string'],
+                        'sales_person_name' => ['type' => 'string'],
+                    ],
+                    'required' => ['opportunity_id'],
+                ],
+            ],
+            [
+                'name' => 'create_rfm',
+                'description' => 'Book a site measure (RFM, request for measure) on a job. Needs the opportunity, '
+                    . 'the day and time, and what is being measured. Estimator defaults to Marco Bruni; the site '
+                    . 'address defaults to the job site customer\'s address. It goes into the RFM calendar, moves '
+                    . 'a New job to Awaiting Site Measure, and emails/texts the estimator (and installer, if any). '
+                    . 'The project manager and the customer are only notified if notify_pm / notify_customer is '
+                    . 'true, which only happens when the user asks. If the job already has an open measure it books '
+                    . 'nothing and returns it; ask whether to change that one or book another (confirmed_new=true). '
+                    . 'Takes effect immediately; the user gets an Undo link.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'opportunity_id' => ['type' => 'integer'],
+                        'scheduled_at' => ['type' => 'string', 'description' => 'Local (Pacific) date and time, YYYY-MM-DD HH:MM, 24-hour.'],
+                        'flooring_types' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string', 'enum' => \App\Models\Rfm::FLOORING_TYPES],
+                            'description' => 'What is being measured.',
+                        ],
+                        'estimator_name' => ['type' => 'string', 'description' => 'Only if the user names someone other than Marco.'],
+                        'installer_name' => ['type' => 'string', 'description' => 'Only if the user wants an installer to attend.'],
+                        'site_address' => ['type' => 'string', 'description' => 'Only if different from the job site\'s address (street only).'],
+                        'site_city' => ['type' => 'string'],
+                        'site_province' => ['type' => 'string'],
+                        'site_postal_code' => ['type' => 'string'],
+                        'special_instructions' => ['type' => 'string', 'description' => 'Access notes, lockbox code, who to meet, etc.'],
+                        'notify_pm' => ['type' => 'boolean', 'description' => 'Email/text the project manager. Only if asked.'],
+                        'notify_customer' => ['type' => 'boolean', 'description' => 'Text the customer. Only if asked.'],
+                        'notify_staff' => ['type' => 'boolean', 'description' => 'False only if the user says not to tell the estimator.'],
+                        'confirmed_new' => ['type' => 'boolean', 'description' => 'Only true after the user chose to book another measure over the open one.'],
+                    ],
+                    'required' => ['opportunity_id', 'scheduled_at', 'flooring_types'],
+                ],
+            ],
+            [
+                'name' => 'update_rfm',
+                'description' => 'Change an existing measure (RFM) by its rfm_id (get_opportunity lists them): reschedule, '
+                    . 'change estimator or installer (installer_name "none" removes it), what is measured, address, '
+                    . 'instructions, or status (pending, confirmed, completed, cancelled). Only pass what changes. '
+                    . 'When the time, address, estimator or installer change, the estimator (and installer) are '
+                    . 'notified like the edit form does; PM/customer only if asked. Updates the calendar. Takes '
+                    . 'effect immediately; the user gets an Undo link.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'rfm_id' => ['type' => 'integer'],
+                        'scheduled_at' => ['type' => 'string', 'description' => 'New local date and time, YYYY-MM-DD HH:MM.'],
+                        'flooring_types' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => \App\Models\Rfm::FLOORING_TYPES], 'description' => 'The full new list.'],
+                        'estimator_name' => ['type' => 'string'],
+                        'installer_name' => ['type' => 'string'],
+                        'site_address' => ['type' => 'string'],
+                        'site_city' => ['type' => 'string'],
+                        'site_province' => ['type' => 'string'],
+                        'site_postal_code' => ['type' => 'string'],
+                        'special_instructions' => ['type' => 'string'],
+                        'status' => ['type' => 'string', 'enum' => \App\Models\Rfm::STATUSES],
+                        'notify_pm' => ['type' => 'boolean'],
+                        'notify_customer' => ['type' => 'boolean'],
+                        'notify_staff' => ['type' => 'boolean', 'description' => 'False only if the user says not to tell the estimator.'],
+                    ],
+                    'required' => ['rfm_id'],
+                ],
+            ],
+            [
+                'name' => 'attach_files',
+                'description' => 'Attach files the user sent in this chat to a job (opportunity). They are copied into the '
+                    . 'job\'s files the same as uploading them there: photos and videos under Media, everything else '
+                    . 'under Documents. File ids are in your instructions under "Files sent in this chat" and in the '
+                    . 'message they came with.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'opportunity_id' => ['type' => 'integer'],
+                        'file_ids' => ['type' => 'array', 'items' => ['type' => 'integer'], 'description' => 'Which files to attach.'],
+                        'label' => [
+                            'type' => 'string',
+                            'description' => 'Optional document label, only if it clearly fits: '
+                                . \App\Models\OpportunityDocumentLabel::where('is_active', true)->orderBy('id')->pluck('name')->implode(', ')
+                                . '. Photos get "Photos" automatically.',
+                        ],
+                        'description' => ['type' => 'string', 'description' => 'Optional short description, e.g. "Kitchen water damage, before".'],
+                    ],
+                    'required' => ['opportunity_id', 'file_ids'],
+                ],
+            ],
+            [
+                'name' => 'add_note',
+                'description' => 'Add a note to a job\'s Notes, as the user (the same as typing it on the job page). Use it for '
+                    . 'updates and to log a call, email or visit, e.g. "Called Jane, she wants the measure moved to the afternoon."',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'opportunity_id' => ['type' => 'integer'],
+                        'body' => ['type' => 'string', 'description' => 'The note text, in the user\'s words. Max 5000 characters.'],
+                    ],
+                    'required' => ['opportunity_id', 'body'],
+                ],
+            ],
+            [
+                'name' => 'search_estimate_catalog',
+                'description' => 'Search the price catalog for estimate lines. kind "material": flooring by manufacturer, '
+                    . 'product line, colour, SKU or type (returns product_style_id, unit, sell price, box size). kind '
+                    . '"labour": install/prep labour by description or type (returns labour_item_id). kind "freight": '
+                    . 'delivery/freight items (returns freight_item_id). Search with a few distinctive words.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'kind' => ['type' => 'string', 'enum' => ['material', 'labour', 'freight']],
+                        'query' => ['type' => 'string', 'description' => 'e.g. "Torlys Everwood oak", "LVP install", "delivery". Can be empty for freight.'],
+                    ],
+                    'required' => ['kind', 'query'],
+                ],
+            ],
+            [
+                'name' => 'create_estimate',
+                'description' => 'Start a Draft estimate on a job with the rooms and lines the user asked for. The job\'s '
+                    . 'customer, address, PM, salespeople, default tax and conditions are filled in automatically; prices '
+                    . 'come from the catalog unless the user gave one; totals and tax are calculated. Only add lines the '
+                    . 'user asked for or that are on a document they sent. Held if the job already has a draft estimate.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'opportunity_id' => ['type' => 'integer'],
+                        'rooms' => [
+                            'type' => 'array',
+                            'description' => 'In order. One room with an empty name if the user named none.',
+                            'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'name' => ['type' => 'string', 'description' => 'Room name, e.g. "Kitchen". Empty if not given.'],
+                                    'items' => [
+                                        'type' => 'array',
+                                        'items' => [
+                                            'type' => 'object',
+                                            'properties' => [
+                                                'kind' => ['type' => 'string', 'enum' => ['material', 'labour', 'freight']],
+                                                'product_style_id' => ['type' => 'integer', 'description' => 'For material.'],
+                                                'labour_item_id' => ['type' => 'integer', 'description' => 'For labour from the catalog.'],
+                                                'freight_item_id' => ['type' => 'integer', 'description' => 'For freight from the catalog.'],
+                                                'quantity' => ['type' => 'number', 'description' => 'Exactly as the user gave it, in the line\'s unit. No waste added.'],
+                                                'sell_price' => ['type' => 'number', 'description' => 'Only if the user stated a price; otherwise the catalog price is used.'],
+                                                'description' => ['type' => 'string', 'description' => 'Labour/freight not in the catalog: what it is (needs sell_price).'],
+                                                'labour_type' => ['type' => 'string'],
+                                                'unit' => ['type' => 'string', 'description' => 'For a labour/freight line not in the catalog, e.g. SF, LF, EA.'],
+                                                'notes' => ['type' => 'string', 'description' => 'Customer-facing note on the line, only if asked.'],
+                                            ],
+                                            'required' => ['kind', 'quantity'],
+                                        ],
+                                    ],
+                                ],
+                                'required' => ['items'],
+                            ],
+                        ],
+                        'notes' => ['type' => 'string', 'description' => 'Estimate notes, only if the user gave some.'],
+                        'confirmed_new' => ['type' => 'boolean', 'description' => 'True only after the user said to start another even though a draft exists.'],
+                    ],
+                    'required' => ['opportunity_id', 'rooms'],
+                ],
+            ],
+            [
+                'name' => 'undo_action',
+                'description' => 'Undo something you created, booked or changed earlier in this chat, by its action id (listed '
+                    . 'in your instructions under "Changes made in this chat"). Refused once something else depends '
+                    . 'on the record, e.g. an estimate on a new opportunity, or if someone has edited it since.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => ['action_id' => ['type' => 'integer']],
+                    'required' => ['action_id'],
+                ],
+            ],
+            [
+                'name' => 'get_opportunity',
+                'description' => 'Get the full current status of one job (opportunity) by its id: status, people, '
+                    . 'customers, latest measure, estimates, sales, work orders (installer and schedule) and pick '
+                    . 'tickets (warehouse status, pickup or delivery date, where it is staged), the latest notes and '
+                    . 'how many photos and documents it has. Use this for any '
+                    . 'question about where a job is at, once you know which opportunity it is.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'opportunity_id' => ['type' => 'integer', 'description' => 'The opportunity id.'],
+                    ],
+                    'required' => ['opportunity_id'],
+                ],
+            ],
+        ];
+    }
 }

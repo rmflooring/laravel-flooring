@@ -170,6 +170,28 @@ Fixed: `AttachDocumentService` now writes `'documents'`. Fixed the one existing 
 
 ---
 
+## Shared AgentRunner + usage/audit logging (2026-12-15) — Command Agent checkpoint 1
+
+`App\Services\Agent\AgentRunner::run()` is now the one tool-use loop for every agent. `ProcessAgentTask` (email) and `RunKnowledgeChatQuery` (knowledge chat) both call it with their own tools, system prompt and a tool-executor closure; the upcoming Agent page will too. The executor returns `['content', 'is_error', 'stop', 'summary']`; `stop` ends the run (email's `request_clarification`/`no_actionable_intent`). Outcome is `final` / `stopped` / `max_iterations`. An exception thrown by a tool is caught, logged, and returned to Claude as an error tool_result (previously it failed the job and the queue retried it, re-running earlier actions).
+
+Every Claude request is logged to `agent_api_calls` (channel, user, task/conversation, model, tokens, stop_reason, duration) and every tool call to `agent_tool_calls` (the audit log: tool, input, is_error, result summary). Channels: `email`, `knowledge`, `command`. Admin views for these come in a later checkpoint.
+
+Queue: `ProcessAgentTask::$timeout` is 600s and the database queue's `retry_after` default was raised 90 → 660s. It must stay above the longest job timeout, or a slow job is picked up a second time and its actions run twice.
+
+## Who can email the agent — `agent_email_senders` (2026-12-15)
+
+Replaces the old `allowed_sender_domains` / `allowed_sender_addresses` text boxes (Richard: only our own staff may email the agent; admin picks exactly which addresses). Managed on Admin → Settings → AI Agent ("Who Can Email the Agent": add from a staff dropdown or type an address, edit, turn off, delete) via `Admin\AgentEmailSenderController`. `AgentSetting::isSenderAllowed()` now delegates to `AgentEmailSender::allows()` (active rows only, case-insensitive). The migration carried over every listed address, and expanded every allowed domain into one row per FM user with an email on that domain; the old JSON columns are left in place but no longer read. A row with no matching FM user shows "No FM account".
+
+## Agent page — read-only lookups (2026-12-15) — Command Agent checkpoint 2
+Built on the `agent` git branch (kept off `main` until the agent is ready for live).
+- **Page:** sidebar "Agent" → `pages.agent.*` (`Pages\AgentController`, view `pages/agent/index.blade.php`). Gated by `role_or_permission:admin|view opportunities`; the roles × actions matrix comes in checkpoint 4.
+- **Storage:** `agent_chats` + `agent_chat_messages` (one row per message, `cards` JSON, `context` = numbered list of records the reply showed). Separate from the Knowledge Assistant's `agent_conversations`/`agent_queries`.
+- **Engine:** `Agent\Command\AgentChatService::send()` runs synchronously through `AgentRunner` with channel `command` (`conversation_id` = agent_chat id in the usage/audit logs). History replays the last 12 messages as plain text. The records each earlier reply showed go in the **system prompt**, not the replies: when they were appended to replies, Claude started writing "[Records shown…]" into its answers.
+- **Tools** (`AgentToolRegistry::forCommand()`, executed by `Agent\Command\LookupTools`, each re-checks the user's own `view customers` / `view opportunities`): `find_customer` (name/company/phone/email/address/claim; phone matched on digits only), `list_customer_opportunities` (customer's jobs as parent or job site, per-status counts), `find_opportunity` (wraps `FindOpportunityService::searchCandidates`, now with a `$limit`, 15 here; the email agent still gets 5), `get_opportunity` (status, measure, estimates, sales with contract/invoiced totals, work orders, pick tickets).
+- **Cards:** taken from the last tool call that returned any (a search followed by a status lookup shows just the job). They're pickable ("Use this") only when there are several and they came from a search. The page renders plain text, so the prompt asks for no markdown and `cleanReply()` strips `**`/headings anyway.
+- Gotcha: `sales.revised_contract_total` is stored as `0.00` (a truthy string) until a change order revises it. Use `(float) > 0` before preferring it over `grand_total`.
+- Cost seen in testing: about 11–13¢ for a 3–4 message chat on Opus 5.5 at medium effort.
+
 ## Architecture / Flow
 
 ```
@@ -191,7 +213,7 @@ agent:check-inbound-mail (scheduled every 2 min, polls agent@rmflooring.ca via G
         AgentNotificationSetting::bccEnabledFor($task_type), logs to agent_notifications
 ```
 
-- `ClaudeAgentService` (`app/Services/Agent/ClaudeAgentService.php`) — raw `Http::post()` to `https://api.anthropic.com/v1/messages` (no PHP Anthropic SDK exists). Model `claude-opus-4-8`, adaptive thinking, `output_config.effort = medium`. Key: `config('services.anthropic.key')` ← `ANTHROPIC_API_KEY` env.
+- `ClaudeAgentService` (`app/Services/Agent/ClaudeAgentService.php`) — raw `Http::post()` to `https://api.anthropic.com/v1/messages` Model `claude-opus-5-5` (since 2026-12-15), adaptive thinking (always on for this model), `output_config.effort = medium` set explicitly, `max_tokens` 16000, server-side refusal fallbacks (`anthropic-beta: server-side-fallback-2026-07-01`, `fallbacks: "default"`). Key: `config('services.anthropic.key')` ← `ANTHROPIC_API_KEY` env.
 - `AgentToolRegistry::forEmail()` (`app/Services/Agent/AgentToolRegistry.php`) — the JSON tool-schema array sent to Claude. Add new tools here as new modules land.
 - Route auth: `POST /api/agent/inbound-email` behind `api.key:AGENT_INBOUND_API_KEY` — `ApiKeyMiddleware` was extended (Module 1) to accept a middleware parameter naming which env var to check, defaulting to `LEAD_API_KEY` for backward compat with the existing `leads/incoming` webhook.
 
@@ -246,6 +268,150 @@ Built under `/admin/settings/agent` (same `admin`-middleware-only convention as 
 **Verification:** `tests/Feature/CheckAgentInboundMailTest.php` written (no-unread no-op, forward + inline-attachment exclusion, HTML→plain-text stripping, rejected-message-stays-unread) but blocked by the same pre-existing `pdo_sqlite` gap as every other Feature test here — verified instead via `Http::fake()`-based manual runs (see file for exact assertions), *and* additionally proven against the real Microsoft 365 tenant end-to-end as described in point 4 above — about as strong a verification as this feature can get short of production traffic.
 
 ---
+
+## Agent page — create/update with Undo (2026-12-15) — Command Agent checkpoint 3
+
+The Agent page can now create customers and opportunities and update opportunities. Changes take effect
+immediately (no confirm step); every one is logged in `agent_actions` and its card carries an Undo button.
+
+- Tools (`app/Services/Agent/Command/WriteTools.php`): `create_customer`, `create_opportunity`,
+  `update_opportunity`, plus `undo_action` (undo by chat; only actions from the same chat).
+  Permissions re-checked per call: `create customers`, `create opportunities`, `edit opportunities` (or admin).
+- Rules agreed with Richard:
+  - customer needs a name/company + at least one phone, mobile or email;
+  - duplicate check first (same phone digits, same email, ≥85% similar name). If anything matches, nothing is
+    created; the matches come back as cards and the agent must ask "use this one or create new?". Only
+    `confirmed_new=true` skips it. Opportunities do the same for an open opportunity on the same parent/job site
+    in the last 60 days, or the same job number;
+  - salesperson defaults to Marco Bruni (looked up by name, falls back to employee id 2);
+  - status New, requires_rfm true by default; PMs resolved by name among the parent customer's project_managers.
+  - Lost is refused while the job has non-cancelled sales (same as the edit form); status_reason cleared unless
+    Lost/Closed; folder renamed when job_no changes.
+- Undo (`AgentActionService`), only by the user who made the change:
+  - created opportunity: only while no row in rfms, estimates, sales, purchase_orders, opportunity_documents,
+    opportunity_notes, opportunity_shares, showroom_visits, sms_conversations, flooring_sign_offs,
+    review_requests, incoming_leads points at it (agent_tasks are detached, not blocking);
+  - created customer: only while nothing points at it (job sites under it, opportunities, rfms, sales,
+    contacts, credits, payments, PMs, returns, sample checkouts, visits, texts);
+  - update: only while every changed field still holds the agent's value (a human edit since blocks it).
+  - Card Undo state is computed fresh on page load (`AgentController::messagePayload`), so a card shows
+    "Can't undo now" once the record gets used.
+- Cards: anything created/changed in a turn replaces the lookup cards for that reply. A held (duplicate) write
+  shows the matches as normal cards. The system prompt lists "Changes made in this chat" with action ids.
+- Gotcha: `customers.customer_type` is NOT NULL; job sites get `individual` (like most existing job sites).
+- Cost seen in testing: ~$0.06 per turn (5-turn create/update/undo conversation ≈ $0.30).
+
+## Agent page — book and change measures (RFMs) (2026-12-15) — checkpoint 3b
+
+- Tools `create_rfm` / `update_rfm` (in `WriteTools`), permissions `create rfms` / `edit rfms`.
+- RFM booking logic moved out of `Pages\RfmController` into `App\Services\RfmBookingService`
+  (create, update, setStatus, forceDelete + calendar/email/SMS). The form and the agent share it; the
+  controller only validates and maps its notify checkboxes (`notifyFlags()`).
+- Defaults: estimator Marco Bruni; site address from the job site customer; needs a day AND a time and at
+  least one type (aliases: lvp/vinyl → "Vinyl / LVP", wood → Hardwood…); past times refused. An open
+  (pending/confirmed) measure on the job holds a new booking until the user confirms (`confirmed_new`).
+- Who is notified: estimator (+ installer) by email and text, like the form's defaults on create and the edit
+  form's auto-tick when time/address/estimator/installer change. PM and customer ONLY when the user asks
+  (`notify_pm`, `notify_customer`). The result's `notified` / `not_sent` reflect the real settings
+  (mail_notifications_enabled, sms_enabled, sms_notify_rfm_booked/updated, sms_rfm_*_to) and missing
+  phone/email, so the agent doesn't claim a text went out when texting is off.
+- `heads_up`: other open measures for the same estimator within 2 hours.
+- Undo: booking → force-deletes the RFM + calendar event and puts the job's requires_rfm/status back if the
+  booking was what set them; refused once someone edits the RFM or it's completed. A change → old values
+  restored via the service, and whoever was notified of the change is notified again.
+- get_opportunity now returns `measures` (all RFMs with ids) so the agent can pick one to change.
+- DEV WARNING: dev shares live's Microsoft 365 tenant. Dev email notifications were turned off on
+  2026-12-15 (mail_notifications_enabled=0); keep them off after any copy of live's DB. Texts are off on dev (sms_enabled=0).
+  Tests stub `GraphMailService` with `app()->instance`.
+
+## Agent page — files and notes (2026-12-16) — checkpoint 3c
+
+- Paperclip button, drag-and-drop and paste on the chat page; up to 10 files per message, 25 MB each
+  (`AgentChatFileService::MAX_FILES` / `MAX_KB`). A message can be files only ("(sent 2 files)").
+- Files are stored on the private `local` disk under `agent-uploads/{chat id}/` and recorded in
+  `agent_chat_files` (linked to the user message). `GET pages/agent/files/{id}` serves them to their owner
+  only; only photos and PDFs open inline, anything else downloads (so an uploaded HTML/SVG can't run as a page).
+- Claude sees the files of the message it is answering: photos scaled to 1568px JPEG (max 6), PDFs as
+  document blocks (max 2, ≤10 MB, ≤~100 pages). Everything else is listed by name. Earlier files are only
+  listed in the system prompt ("Files sent in this chat", with ids and which job each went to), so they
+  aren't resent each turn.
+- `attach_files` (permission `create documents`): copies chosen files into the job folder exactly like the
+  Documents upload: photos/videos → category `media` with the Photos label, others → `documents`; optional
+  label (matched to active `opportunity_document_labels`) and description. Refuses attaching the same file
+  to the same job twice. Card type `files`.
+- `add_note`: an `opportunity_notes` row as the user, `source = 'agent'` (also used to log calls/emails).
+  Card type `note`.
+- Undo: attach → force-deletes the documents, their files and thumbnails (they're still in the chat to attach
+  again); note → force-deleted unless edited since. Hard deletes, so undoing them doesn't then block undoing
+  a job the agent created (that check counts soft-deleted rows).
+- get_opportunity now also returns `recent_notes` (last 5) and photo/document counts.
+- `agent:prune-chat-files` (daily 03:00, `--days=30`, `--dry-run`) deletes the chat's copy of uploads older than
+  `AgentChatFileService::KEEP_DAYS` and marks the row `purged_at` (chips show "removed", the file link is 410,
+  attach_files refuses it and the agent is told to ask for it again). Files attached to a job keep their copy
+  in the job folder. It also deletes upload folders whose chat no longer exists.
+
+## Admin controls: access grid, activity, usage, daily limit (2026-12-16) — checkpoint 4
+
+- **Access grid** (AI Agent Settings → "What Each Role Can Do with the Agent"), table `agent_access`
+  (role, action, allowed). `App\Services\Agent\AgentAccessGate` is the single check: allowed = ticked for
+  one of the person's roles AND they have the FM permission in `ACTIONS` (so it only narrows). Admins always
+  pass. Actions: look_up (also gates the page + sidebar link), create_customers, create_opportunities,
+  update_opportunities, book_measures, change_measures, attach_files, add_notes. `TOOL_ACTIONS` maps every
+  Agent page AND email tool to its action(s); email `create_opportunity` also needs create_customers.
+  `undo_action`, `request_clarification`, `no_actionable_intent` are never blocked.
+- Seeded on migrate from each role's FM permissions, so deploying changes nothing. A person with
+  permissions but no role gets nothing (the grid is per role).
+- Agent page: `AgentChatService::dispatch()` refuses before running a tool; the system prompt lists what the
+  person can't do so Claude says so instead of trying. Email: `ProcessAgentTask::dispatchTool()` refuses
+  with the sender's FM user (`requester`); a sender without an FM account can't use any tool. Email API
+  calls now log `user_id`.
+- **Daily limit**: `agent_settings.daily_messages_per_user` (default 100, empty = none) counts the person's
+  Agent page messages since midnight; admins aren't limited; over it → 429 and the text goes back in the box.
+- **Activity & Usage** (`admin.agent.activity`, `admin.agent.usage`, admin only, sidebar "Agent Activity"):
+  activity = agent_tool_calls with person/channel/changes-or-problems/date filters; usage = est. cost from
+  agent_api_calls tokens at list prices (`AgentActivityController::PRICES`), by person and by day.
+
+## Prompt caching (2026-12-16)
+
+- `ClaudeAgentService::sendWithTools()` sends top-level `cache_control` (automatic caching) on every request,
+  so each step of a tool loop reads the previous step's prefix. Applies to the Agent page, email and knowledge.
+- The Agent page system prompt is two blocks: the instructions (same for everyone, explicit cache marker) and
+  this chat's details (user, time, records shown, changes, files, what they can't do). Keep anything that varies
+  OUT of the first block or every request misses. Tools come before the system prompt, so they must stay
+  stable too (the attach_files label list comes from active document labels).
+- Measured on dev: a 2-message chat cost $0.065 instead of $0.16 (the instructions + tools, ~6.5k tokens, are
+  read from cache at $0.20/M instead of $4/M).
+
+## Agent page — start a draft estimate (2026-12-16) — Phase 2 step 1
+
+- Scope agreed with Richard: ONLY what's asked. The agent adds the rooms and lines the user names (or that are
+  on a document they sent); never labour, waste, freight or trims on its own; quantities as given. No
+  "estimating rules" page yet; that's for if/when auto-extras are wanted.
+- Tools in `EstimateTools`: `search_estimate_catalog` (kind material / labour / freight; returns
+  product_style_id / labour_item_id / freight_item_id with unit, sell price, box size) and `create_estimate`.
+  Permission `create estimates` + grid action `start_estimates` (seeded from that permission; on dev only Manager).
+- The draft is filled like the create form fills one from a job: customer, job site name/phone/mobile/email,
+  job no, address (street, city line), PM, salespeople 1/2, default tax group (`default_tax`), default condition
+  (`Setting default_estimate_condition_id` + its body). Material lines like the form: product_type (type name),
+  unit (type's sold-by unit), manufacturer, style (line name), color_item_number (style name), line/style ids,
+  price = style sell_price else line default_sell_price (same as /api/product-pricing), cost from the style.
+  Labour: catalog labour_type name, description, unit, sell/cost; or a custom line with a user-given price.
+  Totals computed server-side like estimate.js: GST (and other taxes) on pretax, PST on materials only;
+  tax_rate_percent = group total, as the form saves it.
+- Held if the job already has a draft estimate (unless `confirmed_new`). heads_up: line quantities that aren't
+  full boxes, inactive catalog items, materials-only on a GST-only group.
+- Estimate numbers now come from `App\Services\EstimateNumberService` (the form's store() uses it too;
+  duplicate() still has its own copy).
+- Undo deletes the estimate, rooms and lines while it's the untouched draft (status, grand_total and
+  updated_at unchanged; no sale, revision or follow-up).
+
+## Knowledge Assistant points to the Agent page (2026-12-15)
+
+`RunKnowledgeChatQuery` appends `AGENT_PAGE_PROMPT` for users who can open the Agent page (admin or
+`view opportunities`): customer/job lookups, job status, creating/changing customers and opportunities and
+booking measures are sent to the "Agent page". When the answer says "Agent page", a source ref
+`{type: agent_page, url}` is added and the chat view renders it as an "→ Open the Agent page" link.
+Users without Agent access get no pointer.
 
 ## Env Vars
 

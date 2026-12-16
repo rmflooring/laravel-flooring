@@ -3,8 +3,13 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\AgentEmailSender;
 use App\Models\AgentNotificationSetting;
 use App\Models\AgentSetting;
+use App\Models\User;
+use App\Services\Agent\AgentAccessGate;
+use Illuminate\Support\Facades\DB;
+use Spatie\Permission\Models\Role;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -19,8 +24,13 @@ class AgentSettingsController extends Controller
 
         return view('admin.settings.agent', [
             'settings' => $settings,
+            'senders' => AgentEmailSender::with('user:id,name,email')->orderBy('name')->orderBy('email')->get(),
+            'staff' => User::whereNotNull('email')->orderBy('name')->get(['id', 'name', 'email']),
             'taskTypes' => AgentTaskController::TASK_TYPES,
             'bccEnabled' => $bccEnabled,
+            'accessRoles' => $this->accessRoles(),
+            'actions' => AgentAccessGate::ACTIONS,
+            'access' => app(AgentAccessGate::class)->matrix(),
         ]);
     }
 
@@ -29,19 +39,28 @@ class AgentSettingsController extends Controller
         $validated = $request->validate([
             'admin_notification_email' => ['nullable', 'email', 'max:255'],
             'rate_limit_per_sender_per_hour' => ['required', 'integer', 'min:1'],
-            'allowed_sender_domains' => ['nullable', 'string'],
-            'allowed_sender_addresses' => ['nullable', 'string'],
+            'daily_messages_per_user' => ['nullable', 'integer', 'min:1', 'max:10000'],
+            'access' => ['nullable', 'array'],
             'bcc' => ['nullable', 'array'],
             'bcc.*' => ['string'],
         ]);
 
         $settings = AgentSetting::current();
         $settings->update([
-            'admin_notification_email' => $validated['admin_notification_email'] ?: null,
+            'admin_notification_email' => ($validated['admin_notification_email'] ?? null) ?: null,
             'rate_limit_per_sender_per_hour' => $validated['rate_limit_per_sender_per_hour'],
-            'allowed_sender_domains' => $this->linesToArray($validated['allowed_sender_domains'] ?? ''),
-            'allowed_sender_addresses' => $this->linesToArray($validated['allowed_sender_addresses'] ?? ''),
+            'daily_messages_per_user' => $validated['daily_messages_per_user'] ?? null,
         ]);
+
+        $submitted = $request->input('access', []);
+        foreach ($this->accessRoles() as $role) {
+            foreach (array_keys(AgentAccessGate::ACTIONS) as $action) {
+                DB::table('agent_access')->updateOrInsert(
+                    ['role' => $role['name'], 'action' => $action],
+                    ['allowed' => ($submitted[$role['name']][$action] ?? '0') === '1', 'updated_at' => now()],
+                );
+            }
+        }
 
         $bcc = $request->input('bcc', []);
         foreach (AgentTaskController::TASK_TYPES as $taskType) {
@@ -54,12 +73,17 @@ class AgentSettingsController extends Controller
         return back()->with('success', 'Agent settings saved.');
     }
 
-    private function linesToArray(string $text): array
+    /**
+     * Roles for the access grid (admin is always allowed), each with the FM permissions
+     * it has, so the grid can show where a tick won't help because the FM permission is missing.
+     */
+    private function accessRoles(): array
     {
-        return collect(preg_split('/\r\n|\r|\n/', $text))
-            ->map(fn ($line) => trim($line))
-            ->filter()
-            ->values()
-            ->all();
+        return Role::with('permissions:id,name')->withCount('users')->where('name', '<>', 'admin')->orderBy('name')->get()
+            ->map(fn (Role $r) => [
+                'name' => $r->name,
+                'users' => $r->users_count,
+                'permissions' => $r->permissions->pluck('name')->all(),
+            ])->all();
     }
 }

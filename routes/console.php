@@ -190,3 +190,10 @@ Schedule::command('sample-cards:purge')
     ->timezone('America/Vancouver')
     ->name('sample-cards-purge')
     ->withoutOverlapping();
+
+// Agent page: delete chat uploads after 30 days (anything attached to a job has its own copy there)
+Schedule::command('agent:prune-chat-files')
+    ->dailyAt('03:00')
+    ->timezone('America/Vancouver')
+    ->name('agent-prune-chat-files')
+    ->withoutOverlapping();

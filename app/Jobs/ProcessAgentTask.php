@@ -13,7 +13,8 @@ use App\Services\Agent\AgentToolValidationException;
 use App\Services\Agent\AttachDocumentService;
 use App\Services\Agent\AttachImagesService;
 use App\Services\Agent\CheckStatusService;
-use App\Services\Agent\ClaudeAgentService;
+use App\Services\Agent\AgentAccessGate;
+use App\Services\Agent\AgentRunner;
 use App\Services\Agent\CreateOpportunityService;
 use App\Services\Agent\FindOpportunityService;
 use App\Services\Agent\LogCommunicationService;
@@ -31,7 +32,8 @@ class ProcessAgentTask implements ShouldQueue
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $tries = 3;
-    public int $timeout = 120;
+    // Several Claude round-trips per task; keep below the queue's retry_after (660s).
+    public int $timeout = 600;
 
     private const MAX_TOOL_ITERATIONS = 5;
 
@@ -106,7 +108,7 @@ class ProcessAgentTask implements ShouldQueue
     public function __construct(public readonly int $taskId) {}
 
     public function handle(
-        ClaudeAgentService $claude,
+        AgentRunner $runner,
         AttachImagesService $attachImages,
         AttachDocumentService $attachDocument,
         FindOpportunityService $findOpportunity,
@@ -126,26 +128,17 @@ class ProcessAgentTask implements ShouldQueue
         $userContent = $this->buildUserMessage($task);
         $messages = [['role' => 'user', 'content' => $userContent]];
 
-        $result = null;
         $completedActions = [];
+        $hardStop = null;
 
-        for ($i = 0; $i < self::MAX_TOOL_ITERATIONS; $i++) {
-            $response = $claude->sendWithTools($messages, AgentToolRegistry::forEmail(), self::SYSTEM_PROMPT);
-            $content = $response['content'] ?? [];
-            $stopReason = $response['stop_reason'] ?? null;
-
-            $toolUses = array_values(array_filter($content, fn (array $b) => ($b['type'] ?? null) === 'tool_use'));
-
-            if ($stopReason !== 'tool_use' || empty($toolUses)) {
-                $result = $this->finalize($task, $content, $completedActions);
-                break;
-            }
-
-            $messages[] = ['role' => 'assistant', 'content' => $content];
-
-            $toolResults = [];
-            $hardStop = null;
-            foreach ($toolUses as $toolUse) {
+        $run = $runner->run(
+            $messages,
+            AgentToolRegistry::forEmail(),
+            self::SYSTEM_PROMPT,
+            function (array $toolUse) use (
+                $task, $attachImages, $attachDocument, $findOpportunity, $updateOpportunity,
+                $createOpportunity, $logCommunication, $checkStatus, &$completedActions, &$hardStop,
+            ): array {
                 [$toolResult, $event] = $this->dispatchTool(
                     $task,
                     $attachImages,
@@ -157,24 +150,31 @@ class ProcessAgentTask implements ShouldQueue
                     $checkStatus,
                     $toolUse,
                 );
-                $toolResults[] = $toolResult;
 
-                if ($event === null) {
-                    continue;
+                if ($event !== null) {
+                    if ($event['terminal']) {
+                        $hardStop = $event;
+                    } else {
+                        $completedActions[] = $event;
+                    }
                 }
-                if ($event['terminal']) {
-                    $hardStop = $event;
-                } else {
-                    $completedActions[] = $event;
-                }
-            }
-            $messages[] = ['role' => 'user', 'content' => $toolResults];
 
-            if ($hardStop !== null) {
-                $result = $this->finalizeHardStop($hardStop, $completedActions);
-                break;
-            }
-        }
+                return [
+                    'content' => $toolResult['content'],
+                    'is_error' => $toolResult['is_error'] ?? false,
+                    'stop' => (bool) ($event['terminal'] ?? false),
+                    'summary' => $event['summary'] ?? null,
+                ];
+            },
+            ['channel' => 'email', 'agent_task_id' => $task->id, 'user_id' => $task->requester_user_id],
+            self::MAX_TOOL_ITERATIONS,
+        );
+
+        $result = match ($run['outcome']) {
+            'final' => $this->finalize($task, $run['content'], $completedActions),
+            'stopped' => $this->finalizeHardStop($hardStop, $completedActions),
+            default => null, // ran out of iterations — handled below
+        };
 
         if ($result === null) {
             // Ran out of iterations. If real actions already happened, report them rather
@@ -301,6 +301,16 @@ class ProcessAgentTask implements ShouldQueue
         $toolUseId = $toolUse['id'];
 
         $this->logMessage($task, 'agent', "Called tool `{$name}` with input: " . json_encode($input));
+
+        // The sender acts with their own access: the admin's agent settings plus their FM permissions
+        if ($refusal = app(AgentAccessGate::class)->refusal($task->requester, $name, 'email')) {
+            $this->logMessage($task, 'agent', "Tool `{$name}` refused: {$refusal}");
+
+            return [
+                ['type' => 'tool_result', 'tool_use_id' => $toolUseId, 'content' => $refusal, 'is_error' => true],
+                null,
+            ];
+        }
 
         try {
             switch ($name) {

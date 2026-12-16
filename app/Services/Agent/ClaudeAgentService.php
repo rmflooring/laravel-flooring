@@ -14,16 +14,22 @@ class ClaudeAgentService
 {
     private const API_URL = 'https://api.anthropic.com/v1/messages';
 
-    private const MODEL = 'claude-opus-4-8';
+    // Claude Opus 5.5: thinking is always on (adaptive); depth is set with effort,
+    // whose default on this model is medium — set explicitly below.
+    public const MODEL = 'claude-opus-5-5';
 
-    private const MAX_TOKENS = 4096;
+    private const MAX_TOKENS = 16000;
+
+    // If Claude's safety classifier declines a request (stop_reason "refusal"), the API
+    // re-runs it on a fallback model inside the same call instead of just stopping.
+    private const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
     /**
      * @param  array  $messages  Messages API `messages` array (role/content pairs)
      * @param  array  $tools     Tool schema array
      * @return array  Decoded Messages API response
      */
-    public function sendWithTools(array $messages, array $tools, string $system): array
+    public function sendWithTools(array $messages, array $tools, string|array $system): array
     {
         $key = config('services.anthropic.key');
         if (! $key) {
@@ -34,7 +40,8 @@ class ClaudeAgentService
             'x-api-key' => $key,
             'anthropic-version' => '2023-06-01',
             'content-type' => 'application/json',
-        ])->post(self::API_URL, [
+            'anthropic-beta' => self::FALLBACK_BETA,
+        ])->timeout(180)->post(self::API_URL, [
             'model' => self::MODEL,
             'max_tokens' => self::MAX_TOKENS,
             'system' => $system,
@@ -42,6 +49,11 @@ class ClaudeAgentService
             'tools' => $tools,
             'thinking' => ['type' => 'adaptive'],
             'output_config' => ['effort' => 'medium'],
+            'fallbacks' => 'default',
+            // Automatic prompt caching: each request in a tool loop reads the previous one's
+            // prefix (tools, system, conversation so far) at a fraction of the price. Callers
+            // can also mark a block of $system that stays the same across conversations.
+            'cache_control' => ['type' => 'ephemeral'],
         ]);
 
         if (! $response->successful()) {
