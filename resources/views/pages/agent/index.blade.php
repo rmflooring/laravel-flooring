@@ -99,7 +99,8 @@
                                                    :class="f.url ? 'hover:bg-gray-50 dark:hover:bg-gray-700' : ''">
                                                     <span x-text="f.is_image ? '🖼' : '📄'"></span>
                                                     <span class="truncate" x-text="f.name"></span>
-                                                    <span class="shrink-0 text-gray-400" x-text="f.size"></span>
+                                                    <span class="shrink-0 text-gray-400" x-text="f.removed ? 'removed' : f.size"
+                                                          :title="f.removed ? 'Chat files are deleted after {{ \App\Services\Agent\Command\AgentChatFileService::KEEP_DAYS }} days. Anything attached to a job is still on the job.' : ''"></span>
                                                 </a>
                                             </template>
                                         </div>

@@ -43,7 +43,7 @@ class AgentRunner
     public function run(
         array $messages,
         array $tools,
-        string $system,
+        string|array $system, // a string, or text blocks (to mark a cacheable part)
         callable $executeTool,
         array $context,
         int $maxIterations = 5,

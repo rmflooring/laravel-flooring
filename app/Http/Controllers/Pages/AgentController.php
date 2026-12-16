@@ -100,6 +100,7 @@ class AgentController extends Controller
     public function file(Request $request, AgentChatFile $agentChatFile)
     {
         abort_unless($agentChatFile->user_id === $request->user()->id, 403);
+        abort_if($agentChatFile->purged_at, 410, 'This file was deleted from the chat after ' . AgentChatFileService::KEEP_DAYS . ' days.');
 
         $path = \Illuminate\Support\Facades\Storage::disk($agentChatFile->disk)->path($agentChatFile->path);
 
@@ -211,7 +212,8 @@ class AgentController extends Controller
             'id' => $f->id,
             'name' => $f->original_name,
             'size' => AgentChatFile::size((int) $f->size_bytes),
-            'url' => route('pages.agent.files.show', $f),
+            'url' => $f->purged_at ? null : route('pages.agent.files.show', $f),
+            'removed' => (bool) $f->purged_at,
             'is_image' => in_array($f->mime_type, AgentChatFile::IMAGE_TYPES, true),
         ])->values()->all();
     }

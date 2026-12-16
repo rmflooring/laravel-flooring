@@ -12,8 +12,10 @@ class AgentChatFile extends Model
 
     protected $fillable = [
         'agent_chat_id', 'agent_chat_message_id', 'user_id', 'disk', 'path',
-        'original_name', 'mime_type', 'extension', 'size_bytes',
+        'original_name', 'mime_type', 'extension', 'size_bytes', 'purged_at',
     ];
+
+    protected $casts = ['purged_at' => 'datetime'];
 
     public function chat(): BelongsTo
     {

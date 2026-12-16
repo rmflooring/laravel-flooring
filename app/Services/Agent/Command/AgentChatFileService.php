@@ -30,6 +30,9 @@ class AgentChatFileService
 
     public const MAX_KB = 25600; // 25 MB per file
 
+    /** agent:prune-chat-files deletes the chat's copy after this long (scheduled daily). */
+    public const KEEP_DAYS = 30;
+
     /** What Claude is shown per message; anything over is listed by name only. */
     private const MAX_IMAGES_SHOWN = 6;
 
@@ -118,6 +121,9 @@ class AgentChatFileService
             $where = isset($attachedTo[$f->id])
                 ? 'attached to opportunity #' . implode(', #', $attachedTo[$f->id])
                 : 'not attached to a job yet';
+            if ($f->purged_at) {
+                $where .= '; deleted from the chat after ' . self::KEEP_DAYS . ' days, so it can\'t be attached any more (ask them to send it again)';
+            }
 
             return "- file #{$f->id}: " . $f->describe() . " — {$where}";
         })->implode("\n");

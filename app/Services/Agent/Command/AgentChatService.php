@@ -291,7 +291,13 @@ class AgentChatService
             ->implode('; ');
     }
 
-    private function systemPrompt(User $user, AgentChat $chat): string
+    /**
+     * Two blocks, so the first can be cached: the instructions (identical for everyone, every
+     * turn; together with the tools they're most of each request) and then this chat's
+     * details (who, when, records shown, changes, files). Nothing that varies may go in the
+     * first block, or the cache misses.
+     */
+    private function systemPrompt(User $user, AgentChat $chat): array
     {
         $today = now()->format('l, F j, Y, g:i A') . ' (Pacific time)';
         $recordsShown = $this->recordsShown($chat);
@@ -303,10 +309,10 @@ class AgentChatService
                 . implode('; ', array_map('lcfirst', $denied)) . '. If asked, say plainly they don\'t have access and an admin can change it; don\'t try.'
             : '';
 
-        return <<<TEXT
+        $instructions = <<<TEXT
             You are the Floor Manager agent for RM Flooring, a flooring company. Staff talk to you
-            in the Agent section of Floor Manager, their job management system. You are talking with
-            {$user->name}. Today is {$today}.
+            in the Agent section of Floor Manager, their job management system. Who you are talking
+            with, today's date and what has happened in this chat are at the end of these instructions.
 
             What you can do:
             - Look things up: find customers (find_customer), list a customer's jobs
@@ -328,7 +334,6 @@ class AgentChatService
               work order. Add a note to a job (add_note), including logging a call, email or visit.
             You can't create estimates, sales, work orders or anything else yet. If asked, say that's
             coming later.
-            {$notAllowed}
 
             In Floor Manager a job is called an opportunity. It has a parent customer (who we bill,
             e.g. an insurance restoration company or a homeowner) and a job site customer (where the
@@ -379,6 +384,12 @@ class AgentChatService
             tables. Short lists with "- " are fine. Don't repeat details that are already on the
             cards unless they answer the question.
 
+            TEXT;
+
+        $context = <<<TEXT
+            You are talking with {$user->name}. Today is {$today}.
+            {$notAllowed}
+
             Records shown with your earlier replies in this chat (cards, in order):
             {$recordsShown}
 
@@ -388,5 +399,10 @@ class AgentChatService
             Files sent in this chat:
             {$chatFiles}
             TEXT;
+
+        return [
+            ['type' => 'text', 'text' => $instructions, 'cache_control' => ['type' => 'ephemeral']],
+            ['type' => 'text', 'text' => $context],
+        ];
     }
 }

@@ -29,7 +29,7 @@ class ClaudeAgentService
      * @param  array  $tools     Tool schema array
      * @return array  Decoded Messages API response
      */
-    public function sendWithTools(array $messages, array $tools, string $system): array
+    public function sendWithTools(array $messages, array $tools, string|array $system): array
     {
         $key = config('services.anthropic.key');
         if (! $key) {
@@ -50,6 +50,10 @@ class ClaudeAgentService
             'thinking' => ['type' => 'adaptive'],
             'output_config' => ['effort' => 'medium'],
             'fallbacks' => 'default',
+            // Automatic prompt caching: each request in a tool loop reads the previous one's
+            // prefix (tools, system, conversation so far) at a fraction of the price. Callers
+            // can also mark a block of $system that stays the same across conversations.
+            'cache_control' => ['type' => 'ephemeral'],
         ]);
 
         if (! $response->successful()) {

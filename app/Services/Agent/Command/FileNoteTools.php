@@ -60,6 +60,12 @@ class FileNoteTools
             throw new AgentToolValidationException('There is no file #' . implode(', #', $missing) . ' in this chat.');
         }
 
+        $purged = $files->whereNotNull('purged_at')->pluck('id');
+        if ($purged->isNotEmpty()) {
+            throw new AgentToolValidationException('File #' . $purged->implode(', #') . ' was deleted from the chat after '
+                . AgentChatFileService::KEEP_DAYS . ' days. Ask the user to send it again.');
+        }
+
         $already = collect($this->files->attachedTo($chat))
             ->filter(fn ($opps, $fileId) => in_array($fileId, $ids, true) && in_array($opp->id, $opps, true))
             ->keys();

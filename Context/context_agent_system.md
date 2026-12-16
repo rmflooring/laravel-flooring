@@ -345,7 +345,10 @@ immediately (no confirm step); every one is logged in `agent_actions` and its ca
   again); note → force-deleted unless edited since. Hard deletes, so undoing them doesn't then block undoing
   a job the agent created (that check counts soft-deleted rows).
 - get_opportunity now also returns `recent_notes` (last 5) and photo/document counts.
-- Staged uploads are never cleaned up yet; a prune command can come later if the folder grows.
+- `agent:prune-chat-files` (daily 03:00, `--days=30`, `--dry-run`) deletes the chat's copy of uploads older than
+  `AgentChatFileService::KEEP_DAYS` and marks the row `purged_at` (chips show "removed", the file link is 410,
+  attach_files refuses it and the agent is told to ask for it again). Files attached to a job keep their copy
+  in the job folder. It also deletes upload folders whose chat no longer exists.
 
 ## Admin controls: access grid, activity, usage, daily limit (2026-12-16) — checkpoint 4
 
@@ -367,6 +370,17 @@ immediately (no confirm step); every one is logged in `agent_actions` and its ca
 - **Activity & Usage** (`admin.agent.activity`, `admin.agent.usage`, admin only, sidebar "Agent Activity"):
   activity = agent_tool_calls with person/channel/changes-or-problems/date filters; usage = est. cost from
   agent_api_calls tokens at list prices (`AgentActivityController::PRICES`), by person and by day.
+
+## Prompt caching (2026-12-16)
+
+- `ClaudeAgentService::sendWithTools()` sends top-level `cache_control` (automatic caching) on every request,
+  so each step of a tool loop reads the previous step's prefix. Applies to the Agent page, email and knowledge.
+- The Agent page system prompt is two blocks: the instructions (same for everyone, explicit cache marker) and
+  this chat's details (user, time, records shown, changes, files, what they can't do). Keep anything that varies
+  OUT of the first block or every request misses. Tools come before the system prompt, so they must stay
+  stable too (the attach_files label list comes from active document labels).
+- Measured on dev: a 2-message chat cost $0.065 instead of $0.16 (the instructions + tools, ~6.5k tokens, are
+  read from cache at $0.20/M instead of $4/M).
 
 ## Knowledge Assistant points to the Agent page (2026-12-15)
 
