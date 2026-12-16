@@ -36,7 +36,7 @@ class SaleController extends Controller
 		$sort     = trim((string) $request->get('sort', ''));
 		$dir      = strtolower($request->get('dir', 'desc')) === 'asc' ? 'asc' : 'desc';
 
-		$allowedSorts = ['sale_number', 'customer_name', 'job_name', 'job_no', 'status', 'created_at'];
+		$allowedSorts = ['sale_number', 'customer_name', 'job_name', 'job_no', 'status', 'created_at', 'first_install_date'];
 
 		$statusOptions = [
 			'open',
@@ -120,6 +120,9 @@ class SaleController extends Controller
 		if (!$trashed) {
 			if ($sort && in_array($sort, $allowedSorts, true)) {
 				$query->orderBy($sort, $dir);
+			} elseif ($status === 'scheduled') {
+				// Scheduled filter: soonest install first
+				$query->orderBy('first_install_date')->orderBy('id');
 			} else {
 				$query->latest('id');
 			}

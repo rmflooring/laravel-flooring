@@ -145,6 +145,11 @@
 								<th class="px-6 py-3">
 									@include('admin.partials.sort-link', ['label' => 'Status', 'field' => 'status'])
 								</th>
+								@if ($status === 'scheduled')
+								<th class="px-6 py-3 whitespace-nowrap">
+									@include('admin.partials.sort-link', ['label' => 'Install Date', 'field' => 'first_install_date'])
+								</th>
+								@endif
 								<th class="px-6 py-3">Locked</th>
 								<th class="px-6 py-3 text-right">Revised Contract</th>
 								<th class="px-6 py-3 text-right">Invoiced</th>
@@ -248,7 +253,7 @@
                 <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium {{ $badge }}">
                     {{ $statusLabel }}
                 </span>
-                @if ($statusVal === 'scheduled' && $sale->first_install_date)
+                @if ($statusVal === 'scheduled' && $sale->first_install_date && $status !== 'scheduled')
                     <div class="mt-1 text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
                         Install {{ \Illuminate\Support\Carbon::parse($sale->first_install_date)->format('M j, Y') }}
                     </div>
@@ -272,6 +277,23 @@
                     </div>
                 @endif
             </td>
+
+            @if ($status === 'scheduled')
+            <td class="px-6 py-4 whitespace-nowrap">
+                @if ($sale->first_install_date)
+                    @php
+                        $install = \Illuminate\Support\Carbon::parse($sale->first_install_date)->startOfDay();
+                        $daysAway = (int) now()->startOfDay()->diffInDays($install, false);
+                    @endphp
+                    <div class="font-medium text-gray-900 dark:text-white">{{ $install->format('D M j, Y') }}</div>
+                    <div class="text-xs text-gray-500 dark:text-gray-400">
+                        {{ $daysAway === 0 ? 'Today' : ($daysAway === 1 ? 'Tomorrow' : ($daysAway > 1 ? "in {$daysAway} days" : abs($daysAway) . ' days ago')) }}
+                    </div>
+                @else
+                    <span class="text-gray-400">—</span>
+                @endif
+            </td>
+            @endif
 
             <td class="px-6 py-4">
                 <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium {{ $lockedBadge }}">
@@ -359,7 +381,7 @@
         </tr>
     @empty
         <tr>
-            <td colspan="10" class="px-6 py-10 text-center text-gray-500">
+            <td colspan="{{ $status === 'scheduled' ? 11 : 10 }}" class="px-6 py-10 text-center text-gray-500">
                 No sales found.
             </td>
         </tr>
