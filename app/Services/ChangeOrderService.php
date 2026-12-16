@@ -264,6 +264,7 @@ class ChangeOrderService
                 'revised_contract_total' => $sale->grand_total,
                 'approved_co_total'      => DB::raw("approved_co_total + ({$sale->grand_total} - {$co->original_grand_total})"),
             ]);
+            $sale->refresh()->markInProgressIfStarted();
         });
     }
 
@@ -358,6 +359,7 @@ class ChangeOrderService
                 'revised_contract_total' => $co->original_grand_total,
                 'has_changes'            => false,
             ]);
+            $sale->refresh()->markInProgressIfStarted();
         });
     }
 

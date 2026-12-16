@@ -113,6 +113,48 @@ class Sale extends Model implements Auditable
         return $this->hasMany(Invoice::class)->whereNotIn('status', ['voided']);
     }
 
+    /**
+     * Statuses where the job is go-ahead: POs, work orders and change orders can be made.
+     * In Progress is Approved with work started, so it counts too.
+     */
+    public const WORK_STATUSES = ['approved', 'in_progress'];
+
+    public function isApprovedForWork(): bool
+    {
+        return in_array($this->status, self::WORK_STATUSES, true);
+    }
+
+    /**
+     * Approved -> In Progress on the first install date: once any of its work orders
+     * (not cancelled) has a start date of today or earlier. Run every morning by
+     * `sales:mark-in-progress`, when a work order is saved with such a date, and after a
+     * change order puts the sale back to Approved. Only ever moves an Approved job sale
+     * forward; quick sales and web orders keep their own flow.
+     */
+    public function installHasStarted(): bool
+    {
+        if ($this->status !== 'approved' || $this->is_quick_sale || $this->web_order_number) {
+            return false;
+        }
+
+        return $this->workOrders()
+            ->where('status', '<>', 'cancelled')
+            ->whereNotNull('scheduled_date')
+            ->whereDate('scheduled_date', '<=', now()->toDateString())
+            ->exists();
+    }
+
+    public function markInProgressIfStarted(): bool
+    {
+        if (! $this->installHasStarted()) {
+            return false;
+        }
+
+        $this->update(['status' => 'in_progress']);
+
+        return true;
+    }
+
     public function changeOrders(): HasMany
     {
         return $this->hasMany(SaleChangeOrder::class)->orderByDesc('created_at');

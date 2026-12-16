@@ -174,7 +174,7 @@ class ChangeOrderController extends Controller
     private function coCreateBlockReason(Sale $sale): ?string
     {
         // Must be approved or change_in_progress is not already open with another CO
-        if (! in_array($sale->status, ['approved'])) {
+        if (! $sale->isApprovedForWork()) {
             return 'A Change Order can only be created on an approved sale.';
         }
 

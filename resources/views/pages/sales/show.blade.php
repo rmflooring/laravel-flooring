@@ -85,7 +85,7 @@
                     </div>
 
                     @can('create purchase orders')
-                    @if($sale->status === 'approved')
+                    @if($sale->isApprovedForWork())
                     <a href="{{ route('pages.sales.purchase-orders.create', $sale) }}"
                        class="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-green-700 rounded-lg hover:bg-green-800 focus:outline-none focus:ring-4 focus:ring-green-300">
                         + Create PO
@@ -550,7 +550,7 @@
                         <p class="text-xs text-gray-500 mt-0.5">POs raised against this sale.</p>
                     </div>
                     @can('create purchase orders')
-                    @if($sale->status === 'approved')
+                    @if($sale->isApprovedForWork())
                     <a href="{{ route('pages.sales.purchase-orders.create', $sale) }}"
                        class="inline-flex items-center px-3 py-1.5 text-sm font-medium text-white bg-green-700 rounded-lg hover:bg-green-800">
                         + Create PO
@@ -998,7 +998,7 @@
             <div class="flex items-center justify-between border-b border-gray-200 px-5 py-4 dark:border-gray-700">
                 <h3 class="font-semibold text-gray-900 dark:text-white">Change Orders</h3>
                 <div class="flex items-center gap-2">
-                    @if($sale->status === 'approved')
+                    @if($sale->isApprovedForWork())
                         @php
                             $hasActiveCo = $sale->changeOrders->whereIn('status', ['draft', 'sent'])->isNotEmpty();
                             $hasOrderedPo = $sale->purchaseOrders->whereNotIn('status', ['cancelled', 'pending'])->isNotEmpty();

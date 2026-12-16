@@ -244,7 +244,7 @@ class PurchaseOrderController extends Controller
                 ->with('error', 'This sale has an active Change Order. Purchase Orders cannot be created until the Change Order is approved or cancelled.');
         }
 
-        if ($sale->status !== 'approved') {
+        if (! $sale->isApprovedForWork()) {
             return redirect()
                 ->route('pages.sales.show', $sale)
                 ->with('error', 'The sale must be approved before a purchase order can be created.');
@@ -499,7 +499,7 @@ class PurchaseOrderController extends Controller
 
     public function store(Request $request, Sale $sale)
     {
-        if ($sale->status !== 'approved') {
+        if (! $sale->isApprovedForWork()) {
             return redirect()
                 ->route('pages.sales.show', $sale)
                 ->with('error', 'The sale must be approved before a purchase order can be created.');

@@ -34,6 +34,9 @@ class AppServiceProvider extends ServiceProvider
         // Mobile app push notifications (new SMS, new lead, RFM / work order assigned)
         \App\Observers\PushNotificationTriggers::register();
 
+        // Approved sales move to In Progress on their first install date
+        \App\Observers\SaleProgressTriggers::register();
+
         View::composer('components.calendar.globals', function ($view) {
             $groupIds = [
                 '451694e6-e1d4-4b5b-9c11-6cee3c9c8ca9', // Team RM

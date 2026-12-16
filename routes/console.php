@@ -197,3 +197,10 @@ Schedule::command('agent:prune-chat-files')
     ->timezone('America/Vancouver')
     ->name('agent-prune-chat-files')
     ->withoutOverlapping();
+
+// Sales: Approved -> In Progress on the first install date (earliest work order start date)
+Schedule::command('sales:mark-in-progress')
+    ->dailyAt('00:05')
+    ->timezone('America/Vancouver')
+    ->name('sales-mark-in-progress')
+    ->withoutOverlapping();
