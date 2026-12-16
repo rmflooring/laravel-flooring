@@ -2296,6 +2296,18 @@ Route::middleware(['auth.mobile'])->prefix('m')->name('mobile.')->group(function
     Route::post('notifications/preferences', [\App\Http\Controllers\Mobile\NotificationSettingsController::class, 'updatePreferences'])->name('notifications.preferences');
     Route::post('notifications/test', [\App\Http\Controllers\Mobile\NotificationSettingsController::class, 'test'])->name('notifications.test');
 
+    // The Agent (same chats and access as the desktop Agent page; who can use it is set in AI Agent Settings)
+    Route::prefix('agent')->name('agent.')->group(function () {
+        Route::get('/', [\App\Http\Controllers\Mobile\AgentController::class, 'index'])->name('index');
+        Route::get('new', [\App\Http\Controllers\Mobile\AgentController::class, 'create'])->name('create');
+        Route::post('send', [\App\Http\Controllers\Mobile\AgentController::class, 'send'])->name('send');
+        Route::get('chats/{agentChat}', [\App\Http\Controllers\Mobile\AgentController::class, 'show'])->name('show');
+        Route::post('chats/{agentChat}/archive', [\App\Http\Controllers\Mobile\AgentController::class, 'archive'])->name('archive');
+        Route::post('chats/{agentChat}/unarchive', [\App\Http\Controllers\Mobile\AgentController::class, 'unarchive'])->name('unarchive');
+        Route::post('actions/{agentAction}/undo', [\App\Http\Controllers\Mobile\AgentController::class, 'undo'])->name('actions.undo');
+        Route::get('files/{agentChatFile}', [\App\Http\Controllers\Mobile\AgentController::class, 'file'])->name('files.show');
+    });
+
     // SMS inbox on mobile — admin, Manager, and any role given "use sms on mobile"
     Route::prefix('sms')->name('sms.')->middleware('role_or_permission:admin|use sms on mobile')->group(function () {
         Route::get('/', [\App\Http\Controllers\Mobile\SmsController::class, 'index'])->name('index');

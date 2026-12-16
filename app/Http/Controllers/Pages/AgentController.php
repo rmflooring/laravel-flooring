@@ -25,6 +25,11 @@ use Illuminate\View\View;
  */
 class AgentController extends Controller
 {
+    /** The mobile app (Mobile\AgentController) reuses all of this with its own screens and routes. */
+    protected string $view = 'pages.agent.index';
+
+    protected string $routes = 'pages.agent.';
+
     public function index(Request $request): View
     {
         $this->authorizeAgent($request);
@@ -42,6 +47,9 @@ class AgentController extends Controller
 
     public function send(Request $request, AgentChatService $service, AgentChatFileService $fileService): JsonResponse
     {
+        // A phone that locks mid-reply drops the connection; finish and save the reply anyway
+        ignore_user_abort(true);
+
         $validated = $request->validate([
             'message' => ['nullable', 'required_without:files', 'string', 'max:4000'],
             'chat_id' => ['nullable', 'integer', 'exists:agent_chats,id'],
@@ -145,7 +153,7 @@ class AgentController extends Controller
         return response()->json(['ok' => true]);
     }
 
-    private function chatView(Request $request, ?AgentChat $active): View
+    protected function chatView(Request $request, ?AgentChat $active): View
     {
         $showArchived = $request->boolean('archived') || (bool) $active?->archived_at;
 
@@ -156,7 +164,7 @@ class AgentController extends Controller
             ->get()
             ->map(fn (AgentChat $c) => $this->chatSummary($c));
 
-        return view('pages.agent.index', [
+        return view($this->view, [
             'chats' => $chats,
             'showArchived' => $showArchived,
             'active' => $active ? $this->chatSummary($active) : null,
@@ -164,7 +172,7 @@ class AgentController extends Controller
         ]);
     }
 
-    private function messagesPayload(AgentChat $chat)
+    protected function messagesPayload(AgentChat $chat)
     {
         $messages = $chat->messages()->get();
         $actions = AgentAction::where('agent_chat_id', $chat->id)->get()->keyBy('id');
@@ -180,7 +188,7 @@ class AgentController extends Controller
      * Cards carry the action they came from; its Undo state is looked up fresh, since a
      * record can be undone, or start being used elsewhere, after the reply was saved.
      */
-    private function messagePayload(AgentChatMessage $m, $actions = null): array
+    protected function messagePayload(AgentChatMessage $m, $actions = null): array
     {
         $service = app(AgentActionService::class);
         $actions ??= AgentAction::whereIn('id', collect($m->cards ?? [])->pluck('action.id')->filter())->get()->keyBy('id');
@@ -191,10 +199,10 @@ class AgentController extends Controller
                 $card['action']['undone'] = (bool) $action->undone_at;
                 $card['action']['can_undo'] = $blocked === null;
                 $card['action']['blocked'] = $action->undone_at ? null : $blocked;
-                $card['action']['undo_url'] = route('pages.agent.actions.undo', $action);
+                $card['action']['undo_url'] = route($this->routes . 'actions.undo', $action);
             }
 
-            return $card;
+            return $this->adaptCard($card);
         })->all();
 
         return [
@@ -206,37 +214,43 @@ class AgentController extends Controller
         ];
     }
 
-    private function filesPayload($files): array
+    protected function filesPayload($files): array
     {
         return collect($files)->map(fn (AgentChatFile $f) => [
             'id' => $f->id,
             'name' => $f->original_name,
             'size' => AgentChatFile::size((int) $f->size_bytes),
-            'url' => $f->purged_at ? null : route('pages.agent.files.show', $f),
+            'url' => $f->purged_at ? null : route($this->routes . 'files.show', $f),
             'removed' => (bool) $f->purged_at,
             'is_image' => in_array($f->mime_type, AgentChatFile::IMAGE_TYPES, true),
         ])->values()->all();
     }
 
-    private function chatSummary(AgentChat $chat): array
+    protected function chatSummary(AgentChat $chat): array
     {
         return [
             'id' => $chat->id,
             'title' => $chat->title ?: 'Untitled chat',
             'archived' => (bool) $chat->archived_at,
             'updated' => $chat->updated_at?->diffForHumans(short: true),
-            'url' => route('pages.agent.show', $chat),
+            'url' => route($this->routes . 'show', $chat),
         ];
     }
 
+    /** Lets the mobile screens point cards at the mobile pages. */
+    protected function adaptCard(array $card): array
+    {
+        return $card;
+    }
+
     /** Set in AI Agent Settings: who may use the agent at all. */
-    private function authorizeAgent(Request $request): void
+    protected function authorizeAgent(Request $request): void
     {
         abort_unless(app(AgentAccessGate::class)->can($request->user(), 'look_up'), 403, "You don't have access to the Agent. Ask an admin.");
     }
 
     /** Messages per person per day on the Agent page (admins aren't limited). */
-    private function overDailyLimit(Request $request): ?string
+    protected function overDailyLimit(Request $request): ?string
     {
         $limit = AgentSetting::current()->daily_messages_per_user;
         if (! $limit || $request->user()->hasRole('admin')) {
@@ -253,7 +267,7 @@ class AgentController extends Controller
             : null;
     }
 
-    private function authorizeOwner(Request $request, AgentChat $chat): void
+    protected function authorizeOwner(Request $request, AgentChat $chat): void
     {
         abort_unless($chat->user_id === $request->user()->id, 403);
     }

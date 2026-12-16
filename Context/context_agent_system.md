@@ -382,6 +382,20 @@ immediately (no confirm step); every one is logged in `agent_actions` and its ca
 - Measured on dev: a 2-message chat cost $0.065 instead of $0.16 (the instructions + tools, ~6.5k tokens, are
   read from cache at $0.20/M instead of $4/M).
 
+## Agent on the mobile app (2026-12-16)
+
+- `/m/agent` (list), `/m/agent/new`, `/m/agent/chats/{id}`, plus send/archive/undo/files under `mobile.agent.*`
+  (auth.mobile). `Mobile\AgentController` extends `Pages\AgentController` (now with `$view`, `$routes` and an
+  `adaptCard()` hook), so chats, access grid, daily limit, files and Undo are the same as the desktop page.
+  Same chats on both. Job/note/files cards open `mobile.opportunity.show`, measure cards `mobile.rfms.show`
+  (if allowed); estimates and customers keep desktop links.
+- Screen: `mobile/agent/index.blade.php` (list), `mobile/agent/chat.blade.php` (chat, composer fixed to the
+  bottom, camera button with capture=environment, attach button). Photos over ~1.2 MB are shrunk in the
+  browser to 2560px JPEG before upload; upload progress is shown (XHR). If the connection drops, a Refresh
+  button; `send()` now calls `ignore_user_abort(true)` so the reply is saved anyway.
+- Home tile shows when `AgentAccessGate::can($user, 'look_up')`. Avoided Tailwind classes not in the built CSS
+  (px-3.5, mt-2.5).
+
 ## Email agent reads attached photos and PDFs (2026-12-16)
 
 - `ProcessAgentTask::withAttachmentContents` adds image/document blocks for the task's attachments (from
