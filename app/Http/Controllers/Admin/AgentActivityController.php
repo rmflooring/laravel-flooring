@@ -21,7 +21,7 @@ class AgentActivityController extends Controller
     /** Tools that change something, for the "changes only" filter. */
     private const WRITE_TOOLS = [
         'create_customer', 'create_opportunity', 'update_opportunity', 'create_rfm', 'update_rfm',
-        'attach_files', 'add_note', 'undo_action', 'attach_images', 'attach_document', 'log_communication',
+        'attach_files', 'add_note', 'create_estimate', 'undo_action', 'attach_images', 'attach_document', 'log_communication',
     ];
 
     /**

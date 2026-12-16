@@ -382,6 +382,29 @@ immediately (no confirm step); every one is logged in `agent_actions` and its ca
 - Measured on dev: a 2-message chat cost $0.065 instead of $0.16 (the instructions + tools, ~6.5k tokens, are
   read from cache at $0.20/M instead of $4/M).
 
+## Agent page — start a draft estimate (2026-12-16) — Phase 2 step 1
+
+- Scope agreed with Richard: ONLY what's asked. The agent adds the rooms and lines the user names (or that are
+  on a document they sent); never labour, waste, freight or trims on its own; quantities as given. No
+  "estimating rules" page yet; that's for if/when auto-extras are wanted.
+- Tools in `EstimateTools`: `search_estimate_catalog` (kind material / labour / freight; returns
+  product_style_id / labour_item_id / freight_item_id with unit, sell price, box size) and `create_estimate`.
+  Permission `create estimates` + grid action `start_estimates` (seeded from that permission; on dev only Manager).
+- The draft is filled like the create form fills one from a job: customer, job site name/phone/mobile/email,
+  job no, address (street, city line), PM, salespeople 1/2, default tax group (`default_tax`), default condition
+  (`Setting default_estimate_condition_id` + its body). Material lines like the form: product_type (type name),
+  unit (type's sold-by unit), manufacturer, style (line name), color_item_number (style name), line/style ids,
+  price = style sell_price else line default_sell_price (same as /api/product-pricing), cost from the style.
+  Labour: catalog labour_type name, description, unit, sell/cost; or a custom line with a user-given price.
+  Totals computed server-side like estimate.js: GST (and other taxes) on pretax, PST on materials only;
+  tax_rate_percent = group total, as the form saves it.
+- Held if the job already has a draft estimate (unless `confirmed_new`). heads_up: line quantities that aren't
+  full boxes, inactive catalog items, materials-only on a GST-only group.
+- Estimate numbers now come from `App\Services\EstimateNumberService` (the form's store() uses it too;
+  duplicate() still has its own copy).
+- Undo deletes the estimate, rooms and lines while it's the untouched draft (status, grand_total and
+  updated_at unchanged; no sale, revision or follow-up).
+
 ## Knowledge Assistant points to the Agent page (2026-12-15)
 
 `RunKnowledgeChatQuery` appends `AGENT_PAGE_PROMPT` for users who can open the Agent page (admin or

@@ -6,7 +6,7 @@
                 <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Agent</h1>
                 <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
                     Ask about a customer or job in plain words, ask it to create a customer or opportunity,
-                    update a job, book and change measures (RFMs), attach photos and documents to a job, or add a note.
+                    update a job, book and change measures (RFMs), attach photos and documents, add a note, or start a draft estimate.
                     Changes happen straight away and each one has an Undo button.
                 </p>
             </div>
@@ -120,7 +120,7 @@
                                                     <div class="flex items-start justify-between gap-2">
                                                         <p class="font-semibold text-gray-900 dark:text-white" x-text="card.title"></p>
                                                         <span class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium"
-                                                              :style="({opportunity: 'background:#dbeafe;color:#1e40af', rfm: 'background:#fef3c7;color:#92400e', files: 'background:#ede9fe;color:#5b21b6', note: 'background:#dcfce7;color:#166534'})[card.type] || 'background:#f3f4f6;color:#374151'"
+                                                              :style="({opportunity: 'background:#dbeafe;color:#1e40af', rfm: 'background:#fef3c7;color:#92400e', files: 'background:#ede9fe;color:#5b21b6', note: 'background:#dcfce7;color:#166534', estimate: 'background:#e0e7ff;color:#3730a3'})[card.type] || 'background:#f3f4f6;color:#374151'"
                                                               x-text="card.badge"></span>
                                                     </div>
                                                     <template x-for="(line, i) in card.lines" :key="i">
@@ -223,6 +223,7 @@
                     'Mark job 00738382 as lost, customer went with another company',
                     'Book a measure for job 00738382 Thursday at 10am, carpet and LVP',
                     'Log a call on job 00738382: Jane wants the install moved to next week',
+                    'Start an estimate for job 00738382: kitchen 320 sf of Everwood LVP with install',
                 ],
 
                 get lastAgentId() {

@@ -5,6 +5,7 @@ namespace App\Services\Agent\Command;
 use App\Models\AgentAction;
 use App\Models\AgentChat;
 use App\Models\Customer;
+use App\Models\Estimate;
 use App\Models\Opportunity;
 use App\Models\OpportunityDocument;
 use App\Models\OpportunityNote;
@@ -31,6 +32,8 @@ use Illuminate\Support\Facades\DB;
  *   - a measure change: the old values go back and the same people are notified again.
  *   - attached files: removed from the job for good (they're still in the chat to attach again);
  *   - a note: deleted, unless someone has edited it since.
+ *   - a started estimate: deleted (rooms and lines too) while it's still the untouched
+ *     draft the agent made: nobody has saved it, sent it, revised it or made a sale from it.
  *   Both are hard deletes, so undoing them doesn't then block undoing the job they were on.
  * Only the person whose chat did it can undo it.
  */
@@ -146,6 +149,20 @@ class AgentActionService
 
                 return null;
 
+            case 'create_estimate':
+                $estimate = Estimate::find($action->subject_id);
+                if (! $estimate) {
+                    return 'That estimate no longer exists.';
+                }
+                if (DB::table('sales')->where('source_estimate_id', $estimate->id)->exists()) {
+                    return 'A sale has been made from that estimate.';
+                }
+                if (Estimate::where('parent_estimate_id', $estimate->id)->exists() || DB::table('estimate_follow_ups')->where('estimate_id', $estimate->id)->exists()) {
+                    return 'That estimate has revisions or follow-ups now.';
+                }
+
+                return $this->editedSince($estimate, $action->after) ? 'Someone has worked on that estimate since, so it stays.' : null;
+
             case 'add_note':
                 $note = OpportunityNote::find($action->subject_id);
                 if (! $note) {
@@ -177,6 +194,7 @@ class AgentActionService
                 'update_rfm' => $this->undoUpdateRfm($action),
                 'attach_files' => $this->detachFiles($action),
                 'add_note' => $this->deleteNote($action->subject_id),
+                'create_estimate' => $this->deleteEstimate($action->subject_id),
             };
 
             $action->update(['undone_at' => now(), 'undone_by' => $user->id]);
@@ -256,6 +274,16 @@ class AgentActionService
         $count = $docs->count();
 
         return $count === 1 ? 'File removed from the job.' : "{$count} files removed from the job.";
+    }
+
+    private function deleteEstimate(int $id): string
+    {
+        $estimate = Estimate::findOrFail($id);
+        DB::table('estimate_items')->where('estimate_id', $id)->delete();
+        DB::table('estimate_rooms')->where('estimate_id', $id)->delete();
+        $estimate->delete();
+
+        return "Estimate {$estimate->estimate_number} deleted.";
     }
 
     private function deleteNote(int $id): string

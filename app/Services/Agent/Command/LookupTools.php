@@ -172,6 +172,7 @@ class LookupTools
             // Every measure (RFM) with its id, so one can be changed with update_rfm
             'measures' => $opp->rfms->sortByDesc('scheduled_at')->map(fn ($r) => $this->rfmPayload($r))->values()->all(),
             'estimates' => $opp->estimates->sortBy('id')->map(fn ($e) => [
+                'estimate_id' => $e->id,
                 'estimate_number' => $e->estimate_number,
                 'status' => $e->status,
                 'grand_total' => (float) $e->grand_total,

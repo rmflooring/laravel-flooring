@@ -651,6 +651,67 @@ class AgentToolRegistry
                 ],
             ],
             [
+                'name' => 'search_estimate_catalog',
+                'description' => 'Search the price catalog for estimate lines. kind "material": flooring by manufacturer, '
+                    . 'product line, colour, SKU or type (returns product_style_id, unit, sell price, box size). kind '
+                    . '"labour": install/prep labour by description or type (returns labour_item_id). kind "freight": '
+                    . 'delivery/freight items (returns freight_item_id). Search with a few distinctive words.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'kind' => ['type' => 'string', 'enum' => ['material', 'labour', 'freight']],
+                        'query' => ['type' => 'string', 'description' => 'e.g. "Torlys Everwood oak", "LVP install", "delivery". Can be empty for freight.'],
+                    ],
+                    'required' => ['kind', 'query'],
+                ],
+            ],
+            [
+                'name' => 'create_estimate',
+                'description' => 'Start a Draft estimate on a job with the rooms and lines the user asked for. The job\'s '
+                    . 'customer, address, PM, salespeople, default tax and conditions are filled in automatically; prices '
+                    . 'come from the catalog unless the user gave one; totals and tax are calculated. Only add lines the '
+                    . 'user asked for or that are on a document they sent. Held if the job already has a draft estimate.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'opportunity_id' => ['type' => 'integer'],
+                        'rooms' => [
+                            'type' => 'array',
+                            'description' => 'In order. One room with an empty name if the user named none.',
+                            'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'name' => ['type' => 'string', 'description' => 'Room name, e.g. "Kitchen". Empty if not given.'],
+                                    'items' => [
+                                        'type' => 'array',
+                                        'items' => [
+                                            'type' => 'object',
+                                            'properties' => [
+                                                'kind' => ['type' => 'string', 'enum' => ['material', 'labour', 'freight']],
+                                                'product_style_id' => ['type' => 'integer', 'description' => 'For material.'],
+                                                'labour_item_id' => ['type' => 'integer', 'description' => 'For labour from the catalog.'],
+                                                'freight_item_id' => ['type' => 'integer', 'description' => 'For freight from the catalog.'],
+                                                'quantity' => ['type' => 'number', 'description' => 'Exactly as the user gave it, in the line\'s unit. No waste added.'],
+                                                'sell_price' => ['type' => 'number', 'description' => 'Only if the user stated a price; otherwise the catalog price is used.'],
+                                                'description' => ['type' => 'string', 'description' => 'Labour/freight not in the catalog: what it is (needs sell_price).'],
+                                                'labour_type' => ['type' => 'string'],
+                                                'unit' => ['type' => 'string', 'description' => 'For a labour/freight line not in the catalog, e.g. SF, LF, EA.'],
+                                                'notes' => ['type' => 'string', 'description' => 'Customer-facing note on the line, only if asked.'],
+                                            ],
+                                            'required' => ['kind', 'quantity'],
+                                        ],
+                                    ],
+                                ],
+                                'required' => ['items'],
+                            ],
+                        ],
+                        'notes' => ['type' => 'string', 'description' => 'Estimate notes, only if the user gave some.'],
+                        'confirmed_new' => ['type' => 'boolean', 'description' => 'True only after the user said to start another even though a draft exists.'],
+                    ],
+                    'required' => ['opportunity_id', 'rooms'],
+                ],
+            ],
+            [
                 'name' => 'undo_action',
                 'description' => 'Undo something you created, booked or changed earlier in this chat, by its action id (listed '
                     . 'in your instructions under "Changes made in this chat"). Refused once something else depends '

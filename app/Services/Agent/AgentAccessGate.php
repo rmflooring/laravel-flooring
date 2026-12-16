@@ -26,6 +26,7 @@ class AgentAccessGate
         'change_measures' => ['Change measures: reschedule, confirm, cancel', 'edit rfms'],
         'attach_files' => ['Attach files and photos to jobs', 'create documents'],
         'add_notes' => ['Add notes and log calls or emails', 'view opportunities'],
+        'start_estimates' => ['Start draft estimates', 'create estimates'],
     ];
 
     /** Tool name => the action(s) it needs, for both the Agent page and the email agent. */
@@ -42,6 +43,8 @@ class AgentAccessGate
         'update_rfm' => ['change_measures'],
         'attach_files' => ['attach_files'],
         'add_note' => ['add_notes'],
+        'search_estimate_catalog' => ['start_estimates'],
+        'create_estimate' => ['start_estimates'],
         // Email agent (create_opportunity there can also create the job site customer)
         'check_status' => ['look_up'],
         'attach_images' => ['attach_files'],

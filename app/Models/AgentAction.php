@@ -39,6 +39,7 @@ class AgentAction extends Model
             'update_rfm' => 'Changed measure',
             'attach_files' => 'Attached files',
             'add_note' => 'Added note',
+            'create_estimate' => 'Started estimate',
             default => $this->action,
         };
     }

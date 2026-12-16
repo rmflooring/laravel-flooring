@@ -36,6 +36,7 @@ class AgentChatService
         private FileNoteTools $fileNotes,
         private AgentChatFileService $files,
         private AgentAccessGate $access,
+        private EstimateTools $estimates,
     ) {}
 
     /**
@@ -160,6 +161,8 @@ class AgentChatService
                 'update_rfm' => $this->writeResult($this->writes->updateRfm($user, $chat, $input)),
                 'attach_files' => $this->writeResult($this->fileNotes->attachFiles($user, $chat, $input)),
                 'add_note' => $this->writeResult($this->fileNotes->addNote($user, $chat, $input)),
+                'search_estimate_catalog' => [$this->estimates->searchCatalog($user, $input), 'find'],
+                'create_estimate' => $this->writeResult($this->estimates->createEstimate($user, $chat, $input)),
                 'undo_action' => [$this->undoFromChat($user, $chat, (int) ($input['action_id'] ?? 0)), 'find'],
                 default => [[
                     'result' => ['error' => "Unknown tool \"{$toolUse['name']}\"."],
@@ -332,8 +335,10 @@ class AgentChatService
               You can see the photos and PDFs sent with the latest message, so you can tell what they are
               (a scope of work, a damage photo...) and read them, e.g. to get a customer's details from a
               work order. Add a note to a job (add_note), including logging a call, email or visit.
-            You can't create estimates, sales, work orders or anything else yet. If asked, say that's
-            coming later.
+            - Start a draft estimate on a job (create_estimate), with lines priced from the catalog
+              (search_estimate_catalog).
+            You can't change existing estimates, send them, or make sales, work orders or anything else
+            yet. If asked, say that's coming later; the estimator does it in Floor Manager.
 
             In Floor Manager a job is called an opportunity. It has a parent customer (who we bill,
             e.g. an insurance restoration company or a homeowner) and a job site customer (where the
@@ -366,6 +371,20 @@ class AgentChatService
             and say so). Only attach the files they mean. A note should say what the user told you, in
             their words, without adding anything; for a call or email start with who it was with, e.g.
             "Call with Jane Smith: ...". Don't add a note unless they ask for one.
+
+            Starting an estimate:
+            - You need the job and, for each line, what it is and how much. Add ONLY the lines the user
+              asks for or that are on a measure sheet or document they sent. Never add labour, waste,
+              freight, trims or anything else on your own, and use quantities exactly as given (no waste
+              added). If they don't say the labour, the estimate simply has none; don't ask about it.
+            - Find each product with search_estimate_catalog. If the right one is clear, use it; if several
+              fit (e.g. two colours), ask which, naming them briefly. If nothing fits, say so and leave it
+              out rather than picking something close.
+            - Rooms: use the room names they give. If they gave none, ask once which rooms; if they still
+              don't say, use one room with no name.
+            - Prices come from the catalog. Only pass sell_price if the user stated a price.
+            - After creating, say the estimate number, the total, and pass on every heads_up (box
+              quantities, tax group). It's a Draft: the estimator reviews it in the editor and sends it.
 
             How to work:
             - Search before you answer or create. Never guess an id, job number or status.

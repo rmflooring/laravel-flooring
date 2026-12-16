@@ -176,17 +176,7 @@ $data['tax_rate_percent'] = $groupPercent;
         $estimate = DB::transaction(function () use ($data, $rooms) {
             $incomingEstimateNo = trim((string)($data['estimate_number'] ?? ''));
             if ($incomingEstimateNo === '') {
-                $year = now()->format('Y');
-                $last = Estimate::where('estimate_number', 'like', $year . '-%')
-                    ->whereNull('parent_estimate_id')
-                    ->lockForUpdate()
-                    ->orderBy('estimate_number', 'desc')
-                    ->value('estimate_number');
-                $nextSeq = 1;
-                if ($last && preg_match('/^' . $year . '-(\d{3})$/', $last, $m)) {
-                    $nextSeq = ((int) $m[1]) + 1;
-                }
-                $incomingEstimateNo = $year . '-' . str_pad((string) $nextSeq, 3, '0', STR_PAD_LEFT);
+                $incomingEstimateNo = app(\App\Services\EstimateNumberService::class)->next();
             }
 
             $estimate = Estimate::create([
