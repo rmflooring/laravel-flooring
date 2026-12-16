@@ -135,6 +135,8 @@ class SaleController extends Controller
                 'customerReturns as draft_rfcs_count'          => fn ($q) => $q->withTrashed()->where('status', 'draft'),
             ])
             ->with(['changeOrders' => fn($q) => $q->whereIn('status', ['draft', 'sent'])->limit(1)])
+            // First install date (earliest work order, not cancelled), shown under Scheduled
+            ->withMin(['workOrders as first_install_date' => fn ($q) => $q->where('status', '<>', 'cancelled')], 'scheduled_date')
             ->paginate(25)->withQueryString();
 
 		return view('pages.sales.index', compact(

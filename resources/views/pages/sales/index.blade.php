@@ -248,6 +248,11 @@
                 <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium {{ $badge }}">
                     {{ $statusLabel }}
                 </span>
+                @if ($statusVal === 'scheduled' && $sale->first_install_date)
+                    <div class="mt-1 text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
+                        Install {{ \Illuminate\Support\Carbon::parse($sale->first_install_date)->format('M j, Y') }}
+                    </div>
+                @endif
 
                 @if ($sale->change_orders_count > 0)
                     <div class="mt-1">
