@@ -6,10 +6,14 @@ use App\Models\AgentAction;
 use App\Models\AgentChat;
 use App\Models\Customer;
 use App\Models\Opportunity;
+use App\Models\OpportunityDocument;
+use App\Models\OpportunityNote;
 use App\Models\Rfm;
 use App\Models\User;
 use App\Services\Agent\AgentToolValidationException;
+use App\Services\MediaThumbnailService;
 use App\Services\RfmBookingService;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -25,6 +29,9 @@ use Illuminate\Support\Facades\DB;
  *   - a booked measure (RFM) only while nobody has edited it and it isn't done; the job's
  *     requires-measure flag and status go back too if the booking was what changed them;
  *   - a measure change: the old values go back and the same people are notified again.
+ *   - attached files: removed from the job for good (they're still in the chat to attach again);
+ *   - a note: deleted, unless someone has edited it since.
+ *   Both are hard deletes, so undoing them doesn't then block undoing the job they were on.
  * Only the person whose chat did it can undo it.
  */
 class AgentActionService
@@ -131,6 +138,21 @@ class AgentActionService
                 }
 
                 return null;
+
+            case 'attach_files':
+                if (! OpportunityDocument::whereIn('id', $action->after['document_ids'] ?? [])->exists()) {
+                    return 'Those files have already been removed from the job.';
+                }
+
+                return null;
+
+            case 'add_note':
+                $note = OpportunityNote::find($action->subject_id);
+                if (! $note) {
+                    return 'That note has already been deleted.';
+                }
+
+                return $this->editedSince($note, $action->after) ? 'Someone has edited that note since.' : null;
         }
 
         return 'This action can\'t be undone.';
@@ -153,6 +175,8 @@ class AgentActionService
                 'update_opportunity' => $this->revertOpportunity($action),
                 'create_rfm' => $this->undoCreateRfm($action),
                 'update_rfm' => $this->undoUpdateRfm($action),
+                'attach_files' => $this->detachFiles($action),
+                'add_note' => $this->deleteNote($action->subject_id),
             };
 
             $action->update(['undone_at' => now(), 'undone_by' => $user->id]);
@@ -216,6 +240,29 @@ class AgentActionService
         }
 
         return 'Measure changes reverted.' . ($notified ? ' The same people were notified of the change back.' : '');
+    }
+
+    private function detachFiles(AgentAction $action): string
+    {
+        $docs = OpportunityDocument::withTrashed()->whereIn('id', $action->after['document_ids'] ?? [])->get();
+        foreach ($docs as $doc) {
+            // Same as "delete permanently" on the Documents tab
+            if ($doc->disk && $doc->path) {
+                Storage::disk($doc->disk)->delete($doc->path);
+            }
+            MediaThumbnailService::deleteFiles($doc);
+            $doc->forceDelete();
+        }
+        $count = $docs->count();
+
+        return $count === 1 ? 'File removed from the job.' : "{$count} files removed from the job.";
+    }
+
+    private function deleteNote(int $id): string
+    {
+        OpportunityNote::withTrashed()->whereKey($id)->first()?->forceDelete();
+
+        return 'Note deleted.';
     }
 
     private function deleteCustomer(int $id): string

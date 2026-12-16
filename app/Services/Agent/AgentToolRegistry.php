@@ -616,6 +616,41 @@ class AgentToolRegistry
                 ],
             ],
             [
+                'name' => 'attach_files',
+                'description' => 'Attach files the user sent in this chat to a job (opportunity). They are copied into the '
+                    . 'job\'s files the same as uploading them there: photos and videos under Media, everything else '
+                    . 'under Documents. File ids are in your instructions under "Files sent in this chat" and in the '
+                    . 'message they came with.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'opportunity_id' => ['type' => 'integer'],
+                        'file_ids' => ['type' => 'array', 'items' => ['type' => 'integer'], 'description' => 'Which files to attach.'],
+                        'label' => [
+                            'type' => 'string',
+                            'description' => 'Optional document label, only if it clearly fits: '
+                                . \App\Models\OpportunityDocumentLabel::where('is_active', true)->orderBy('id')->pluck('name')->implode(', ')
+                                . '. Photos get "Photos" automatically.',
+                        ],
+                        'description' => ['type' => 'string', 'description' => 'Optional short description, e.g. "Kitchen water damage, before".'],
+                    ],
+                    'required' => ['opportunity_id', 'file_ids'],
+                ],
+            ],
+            [
+                'name' => 'add_note',
+                'description' => 'Add a note to a job\'s Notes, as the user (the same as typing it on the job page). Use it for '
+                    . 'updates and to log a call, email or visit, e.g. "Called Jane, she wants the measure moved to the afternoon."',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'opportunity_id' => ['type' => 'integer'],
+                        'body' => ['type' => 'string', 'description' => 'The note text, in the user\'s words. Max 5000 characters.'],
+                    ],
+                    'required' => ['opportunity_id', 'body'],
+                ],
+            ],
+            [
                 'name' => 'undo_action',
                 'description' => 'Undo something you created, booked or changed earlier in this chat, by its action id (listed '
                     . 'in your instructions under "Changes made in this chat"). Refused once something else depends '
@@ -630,7 +665,8 @@ class AgentToolRegistry
                 'name' => 'get_opportunity',
                 'description' => 'Get the full current status of one job (opportunity) by its id: status, people, '
                     . 'customers, latest measure, estimates, sales, work orders (installer and schedule) and pick '
-                    . 'tickets (warehouse status, pickup or delivery date, where it is staged). Use this for any '
+                    . 'tickets (warehouse status, pickup or delivery date, where it is staged), the latest notes and '
+                    . 'how many photos and documents it has. Use this for any '
                     . 'question about where a job is at, once you know which opportunity it is.',
                 'input_schema' => [
                     'type' => 'object',

@@ -320,9 +320,32 @@ immediately (no confirm step); every one is logged in `agent_actions` and its ca
   booking was what set them; refused once someone edits the RFM or it's completed. A change → old values
   restored via the service, and whoever was notified of the change is notified again.
 - get_opportunity now returns `measures` (all RFMs with ids) so the agent can pick one to change.
-- DEV WARNING: dev sends real email through Microsoft Graph (mail_notifications_enabled=1), so booking a
-  measure on dev (form or agent) emails the real estimator. Texts are off on dev (sms_enabled=0).
+- DEV WARNING: dev shares live's Microsoft 365 tenant. Dev email notifications were turned off on
+  2026-12-15 (mail_notifications_enabled=0); keep them off after any copy of live's DB. Texts are off on dev (sms_enabled=0).
   Tests stub `GraphMailService` with `app()->instance`.
+
+## Agent page — files and notes (2026-12-16) — checkpoint 3c
+
+- Paperclip button, drag-and-drop and paste on the chat page; up to 10 files per message, 25 MB each
+  (`AgentChatFileService::MAX_FILES` / `MAX_KB`). A message can be files only ("(sent 2 files)").
+- Files are stored on the private `local` disk under `agent-uploads/{chat id}/` and recorded in
+  `agent_chat_files` (linked to the user message). `GET pages/agent/files/{id}` serves them to their owner
+  only; only photos and PDFs open inline, anything else downloads (so an uploaded HTML/SVG can't run as a page).
+- Claude sees the files of the message it is answering: photos scaled to 1568px JPEG (max 6), PDFs as
+  document blocks (max 2, ≤10 MB, ≤~100 pages). Everything else is listed by name. Earlier files are only
+  listed in the system prompt ("Files sent in this chat", with ids and which job each went to), so they
+  aren't resent each turn.
+- `attach_files` (permission `create documents`): copies chosen files into the job folder exactly like the
+  Documents upload: photos/videos → category `media` with the Photos label, others → `documents`; optional
+  label (matched to active `opportunity_document_labels`) and description. Refuses attaching the same file
+  to the same job twice. Card type `files`.
+- `add_note`: an `opportunity_notes` row as the user, `source = 'agent'` (also used to log calls/emails).
+  Card type `note`.
+- Undo: attach → force-deletes the documents, their files and thumbnails (they're still in the chat to attach
+  again); note → force-deleted unless edited since. Hard deletes, so undoing them doesn't then block undoing
+  a job the agent created (that check counts soft-deleted rows).
+- get_opportunity now also returns `recent_notes` (last 5) and photo/document counts.
+- Staged uploads are never cleaned up yet; a prune command can come later if the folder grows.
 
 ## Knowledge Assistant points to the Agent page (2026-12-15)
 

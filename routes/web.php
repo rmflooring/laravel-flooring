@@ -931,6 +931,7 @@ Route::prefix('pages')
             Route::post('agent/chats/{agentChat}/archive', [\App\Http\Controllers\Pages\AgentController::class, 'archive'])->name('agent.archive');
             Route::post('agent/chats/{agentChat}/unarchive', [\App\Http\Controllers\Pages\AgentController::class, 'unarchive'])->name('agent.unarchive');
             Route::post('agent/actions/{agentAction}/undo', [\App\Http\Controllers\Pages\AgentController::class, 'undo'])->name('agent.actions.undo');
+            Route::get('agent/files/{agentChatFile}', [\App\Http\Controllers\Pages\AgentController::class, 'file'])->name('agent.files.show');
         });
 
         // Staff knowledge chat agent — open to any authenticated staff member; actual

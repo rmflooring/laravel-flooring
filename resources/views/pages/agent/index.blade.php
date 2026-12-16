@@ -6,7 +6,8 @@
                 <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Agent</h1>
                 <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
                     Ask about a customer or job in plain words, ask it to create a customer or opportunity,
-                    update a job, or book and change measures (RFMs). Changes happen straight away and each one has an Undo button.
+                    update a job, book and change measures (RFMs), attach photos and documents to a job, or add a note.
+                    Changes happen straight away and each one has an Undo button.
                 </p>
             </div>
 
@@ -46,7 +47,12 @@
                 </aside>
 
                 {{-- Active chat --}}
-                <div class="flex-1 min-w-0 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-sm flex flex-col" style="height: 70vh;">
+                <div class="relative flex-1 min-w-0 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-sm flex flex-col" style="height: 70vh;"
+                     @dragover.prevent="dragging = true" @dragleave.self="dragging = false" @drop.prevent="dragging = false; addFiles($event.dataTransfer.files)">
+                    <div x-show="dragging" x-cloak class="absolute inset-0 z-10 flex items-center justify-center rounded-lg pointer-events-none"
+                         style="background:rgba(219,234,254,.85);border:2px dashed #3b82f6">
+                        <p class="text-sm font-medium" style="color:#1e40af">Drop files to send them with your message</p>
+                    </div>
 
                     <div class="flex items-center justify-between gap-3 px-6 py-3 border-b border-gray-200 dark:border-gray-700">
                         <div class="min-w-0">
@@ -84,6 +90,21 @@
                                         <p class="whitespace-pre-line" x-text="msg.text"></p>
                                     </div>
 
+                                    {{-- Files sent with the message --}}
+                                    <template x-if="msg.files && msg.files.length">
+                                        <div class="flex flex-wrap gap-1.5" :class="msg.role === 'user' ? 'justify-end' : ''">
+                                            <template x-for="f in msg.files" :key="f.id || f.name">
+                                                <a :href="f.url || null" target="_blank"
+                                                   class="inline-flex items-center gap-1 max-w-[14rem] rounded-md border border-gray-200 bg-white px-2 py-1 text-xs text-gray-700 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200"
+                                                   :class="f.url ? 'hover:bg-gray-50 dark:hover:bg-gray-700' : ''">
+                                                    <span x-text="f.is_image ? '🖼' : '📄'"></span>
+                                                    <span class="truncate" x-text="f.name"></span>
+                                                    <span class="shrink-0 text-gray-400" x-text="f.size"></span>
+                                                </a>
+                                            </template>
+                                        </div>
+                                    </template>
+
                                     {{-- Record cards --}}
                                     <template x-if="msg.cards && msg.cards.length">
                                         <div class="grid gap-2 sm:grid-cols-2">
@@ -98,7 +119,7 @@
                                                     <div class="flex items-start justify-between gap-2">
                                                         <p class="font-semibold text-gray-900 dark:text-white" x-text="card.title"></p>
                                                         <span class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium"
-                                                              :style="card.type === 'opportunity' ? 'background:#dbeafe;color:#1e40af' : (card.type === 'rfm' ? 'background:#fef3c7;color:#92400e' : 'background:#f3f4f6;color:#374151')"
+                                                              :style="({opportunity: 'background:#dbeafe;color:#1e40af', rfm: 'background:#fef3c7;color:#92400e', files: 'background:#ede9fe;color:#5b21b6', note: 'background:#dcfce7;color:#166534'})[card.type] || 'background:#f3f4f6;color:#374151'"
                                                               x-text="card.badge"></span>
                                                     </div>
                                                     <template x-for="(line, i) in card.lines" :key="i">
@@ -135,15 +156,40 @@
                         </div>
                     </div>
 
-                    <form @submit.prevent="send()" class="border-t border-gray-200 dark:border-gray-700 p-4 flex items-end gap-3">
-                        <textarea x-ref="input" x-model="input" rows="2"
-                            @keydown.enter="if (!$event.shiftKey) { $event.preventDefault(); $el.closest('form').requestSubmit(); }"
-                            placeholder="e.g. Where is the Smith job on Oak St at?  (Shift+Enter for a new line)"
-                            class="flex-1 resize-none bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"></textarea>
-                        <button type="submit" :disabled="loading || !input.trim()"
-                            class="inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 focus:outline-none focus:ring-4 focus:ring-blue-300 disabled:opacity-50 disabled:cursor-not-allowed">
-                            Send
-                        </button>
+                    <form @submit.prevent="send()" class="border-t border-gray-200 dark:border-gray-700 p-4 space-y-2">
+                        {{-- Files waiting to be sent --}}
+                        <template x-if="pending.length">
+                            <div class="flex flex-wrap gap-1.5">
+                                <template x-for="(f, i) in pending" :key="i + f.name">
+                                    <span class="inline-flex items-center gap-1 max-w-[14rem] rounded-md border border-gray-300 bg-gray-50 px-2 py-1 text-xs text-gray-700 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200">
+                                        <span x-text="f.type.startsWith('image/') ? '🖼' : '📄'"></span>
+                                        <span class="truncate" x-text="f.name"></span>
+                                        <span class="shrink-0 text-gray-400" x-text="sizeLabel(f.size)"></span>
+                                        <button type="button" @click="pending.splice(i, 1)" class="ml-0.5 text-gray-400 hover:text-gray-700 dark:hover:text-white" title="Remove">✕</button>
+                                    </span>
+                                </template>
+                            </div>
+                        </template>
+
+                        <div class="flex items-end gap-3">
+                            <input type="file" multiple x-ref="fileInput" class="hidden"
+                                   @change="addFiles($event.target.files); $event.target.value = ''">
+                            <button type="button" @click="$refs.fileInput.click()" :disabled="loading" title="Attach photos or documents"
+                                class="shrink-0 inline-flex items-center justify-center w-10 h-10 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700 disabled:opacity-50">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M18.375 12.739l-7.693 7.693a4.5 4.5 0 01-6.364-6.364l10.94-10.94A3 3 0 1119.5 7.372L8.552 18.32m.009-.01l-.01.01m5.699-9.941l-7.81 7.81a1.5 1.5 0 002.112 2.13"/>
+                                </svg>
+                            </button>
+                            <textarea x-ref="input" x-model="input" rows="2"
+                                @keydown.enter="if (!$event.shiftKey) { $event.preventDefault(); $el.closest('form').requestSubmit(); }"
+                                @paste="if ($event.clipboardData.files.length) { $event.preventDefault(); addFiles($event.clipboardData.files); }"
+                                placeholder="e.g. Where is the Smith job on Oak St at?  (Shift+Enter for a new line)"
+                                class="flex-1 resize-none bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"></textarea>
+                            <button type="submit" :disabled="loading || (!input.trim() && !pending.length)"
+                                class="inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 focus:outline-none focus:ring-4 focus:ring-blue-300 disabled:opacity-50 disabled:cursor-not-allowed">
+                                Send
+                            </button>
+                        </div>
                     </form>
                 </div>
             </div>
@@ -164,6 +210,10 @@
                 chats: chats || [],
                 showArchived: showArchived,
                 localIdSeq: 0,
+                pending: [],
+                dragging: false,
+                maxFiles: {{ \App\Services\Agent\Command\AgentChatFileService::MAX_FILES }},
+                maxBytes: {{ \App\Services\Agent\Command\AgentChatFileService::MAX_KB * 1024 }},
                 examples: [
                     'Where is the job at 123 Main St at?',
                     'What jobs do we have for First Onsite?',
@@ -171,6 +221,7 @@
                     'New customer Bob Lee, bob@example.com, wants a quote for his kitchen',
                     'Mark job 00738382 as lost, customer went with another company',
                     'Book a measure for job 00738382 Thursday at 10am, carpet and LVP',
+                    'Log a call on job 00738382: Jane wants the install moved to next week',
                 ],
 
                 get lastAgentId() {
@@ -218,6 +269,24 @@
                     card.undoing = false;
                 },
 
+                addFiles(list) {
+                    const errors = [];
+                    Array.from(list || []).forEach((f) => {
+                        if (this.pending.length >= this.maxFiles) {
+                            errors.push(`Up to ${this.maxFiles} files per message.`);
+                        } else if (f.size > this.maxBytes) {
+                            errors.push(`${f.name} is too big (max ${Math.round(this.maxBytes / 1048576)} MB).`);
+                        } else {
+                            this.pending.push(f);
+                        }
+                    });
+                    if (errors.length) alert([...new Set(errors)].join('\n'));
+                },
+
+                sizeLabel(bytes) {
+                    return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB';
+                },
+
                 useCard(card) {
                     this.input = `Use ${card.type} #${card.id} (${card.title})`;
                     this.send();
@@ -225,30 +294,52 @@
 
                 async send() {
                     const text = this.input.trim();
-                    if (!text || this.loading) return;
+                    const files = this.pending.slice();
+                    if ((!text && !files.length) || this.loading) return;
 
                     this.loading = true;
-                    this.pushMessage({ id: this.nextLocalId('u'), role: 'user', text, cards: [] });
+                    const local = {
+                        id: this.nextLocalId('u'), role: 'user', cards: [],
+                        text: text || (files.length === 1 ? '(sent a file)' : `(sent ${files.length} files)`),
+                        files: files.map((f) => ({ name: f.name, size: this.sizeLabel(f.size), is_image: f.type.startsWith('image/') })),
+                    };
+                    this.pushMessage(local);
                     this.input = '';
+                    this.pending = [];
                     this.$nextTick(() => this.scrollDown());
+
+                    const body = new FormData();
+                    body.append('message', text);
+                    if (this.chatId) body.append('chat_id', this.chatId);
+                    files.forEach((f) => body.append('files[]', f));
 
                     try {
                         const res = await fetch("{{ route('pages.agent.send') }}", {
                             method: 'POST',
                             headers: {
-                                'Content-Type': 'application/json',
                                 'Accept': 'application/json',
                                 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content'),
                             },
-                            body: JSON.stringify({ message: text, chat_id: this.chatId }),
+                            body,
                         });
                         const data = await res.json();
 
                         if (data.chat) this.syncChat(data.chat);
 
                         if (!res.ok) {
-                            this.pushMessage({ id: this.nextLocalId('a'), role: 'assistant', text: data.error || data.message || 'Something went wrong.', cards: [], is_error: true });
+                            // A validation error (e.g. a file too big): put the message back to try again
+                            if (res.status === 422) {
+                                this.messages = this.messages.filter((m) => m.id !== local.id);
+                                this.input = text;
+                                this.pending = files;
+                            }
+                            const firstError = data.errors ? Object.values(data.errors)[0][0] : null;
+                            this.pushMessage({ id: this.nextLocalId('a'), role: 'assistant', text: firstError || data.error || data.message || 'Something went wrong.', cards: [], is_error: true });
                         } else {
+                            if (data.sent && data.sent.length) {
+                                const mine = this.messages.find((m) => m.id === local.id);
+                                if (mine) mine.files = data.sent;
+                            }
                             this.pushMessage(data.message);
                         }
                     } catch (e) {

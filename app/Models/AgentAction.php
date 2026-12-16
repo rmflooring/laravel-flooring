@@ -37,6 +37,8 @@ class AgentAction extends Model
             'update_opportunity' => 'Updated opportunity',
             'create_rfm' => 'Booked measure',
             'update_rfm' => 'Changed measure',
+            'attach_files' => 'Attached files',
+            'add_note' => 'Added note',
             default => $this->action,
         };
     }

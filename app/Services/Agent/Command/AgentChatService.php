@@ -4,6 +4,7 @@ namespace App\Services\Agent\Command;
 
 use App\Models\AgentAction;
 use App\Models\AgentChat;
+use App\Models\AgentChatFile;
 use App\Models\AgentChatMessage;
 use App\Models\User;
 use App\Services\Agent\AgentRunner;
@@ -31,13 +32,22 @@ class AgentChatService
         private LookupTools $lookups,
         private WriteTools $writes,
         private AgentActionService $actions,
+        private FileNoteTools $fileNotes,
+        private AgentChatFileService $files,
     ) {}
 
-    public function send(User $user, AgentChat $chat, string $text): AgentChatMessage
+    /**
+     * @param  \Illuminate\Support\Collection<int, AgentChatFile>|null  $files  sent with this message
+     */
+    public function send(User $user, AgentChat $chat, string $text, $files = null): AgentChatMessage
     {
+        $files = collect($files);
         $history = $this->historyMessages($chat);
 
-        AgentChatMessage::create(['agent_chat_id' => $chat->id, 'role' => 'user', 'content' => $text]);
+        $userMessage = AgentChatMessage::create(['agent_chat_id' => $chat->id, 'role' => 'user', 'content' => $text]);
+        if ($files->isNotEmpty()) {
+            AgentChatFile::whereIn('id', $files->pluck('id'))->update(['agent_chat_message_id' => $userMessage->id]);
+        }
 
         // Which cards to show under the reply:
         //   - anything created or changed this turn (with Undo), if there was any;
@@ -47,13 +57,18 @@ class AgentChatService
         $cardsFromDetail = false;
         $actionCards = [];
 
+        // Files go to Claude as blocks after the text (photos and PDFs it can look at)
+        $content = $files->isNotEmpty() ? $this->files->userContent($text, $files) : $text;
+
         // A reply that failed earlier leaves two user turns in a row; the API needs them merged
         $messages = $history;
         if ($messages && end($messages)['role'] === 'user') {
-            $messages[array_key_last($messages)]['content'] .= "\n\n" . $text;
-        } else {
-            $messages[] = ['role' => 'user', 'content' => $text];
+            $previous = array_pop($messages)['content'];
+            $content = is_string($content)
+                ? $previous . "\n\n" . $content
+                : [['type' => 'text', 'text' => $previous], ...$content];
         }
+        $messages[] = ['role' => 'user', 'content' => $content];
 
         $run = $this->runner->run(
             $messages,
@@ -136,6 +151,8 @@ class AgentChatService
                 'update_opportunity' => $this->writeResult($this->writes->updateOpportunity($user, $chat, $input)),
                 'create_rfm' => $this->writeResult($this->writes->createRfm($user, $chat, $input)),
                 'update_rfm' => $this->writeResult($this->writes->updateRfm($user, $chat, $input)),
+                'attach_files' => $this->writeResult($this->fileNotes->attachFiles($user, $chat, $input)),
+                'add_note' => $this->writeResult($this->fileNotes->addNote($user, $chat, $input)),
                 'undo_action' => [$this->undoFromChat($user, $chat, (int) ($input['action_id'] ?? 0)), 'find'],
                 default => [[
                     'result' => ['error' => "Unknown tool \"{$toolUse['name']}\"."],
@@ -179,15 +196,24 @@ class AgentChatService
             return 'None yet.';
         }
 
-        return $actions->map(fn (AgentAction $a) => "- action #{$a->id}: {$a->label()} #{$a->subject_id}"
+        return $actions->map(fn (AgentAction $a) => "- action #{$a->id}: {$a->label()}"
+            . match ($a->action) {
+                'attach_files' => " to opportunity #{$a->subject_id} (file #" . implode(', #', $a->after['file_ids'] ?? []) . ')',
+                'add_note' => " (note #{$a->subject_id})",
+                default => " #{$a->subject_id}",
+            }
             . ($a->action === 'update_opportunity' ? ' (' . collect($a->after)->map(fn ($v, $k) => "{$k}={$v}")->implode(', ') . ')' : '')
             . ($a->undone_at ? ' — UNDONE' : ''))->implode("\n");
     }
 
     private function historyMessages(AgentChat $chat): array
     {
-        return $this->recentMessages($chat)
-            ->map(fn (AgentChatMessage $m) => ['role' => $m->role, 'content' => $m->content])
+        $recent = $this->recentMessages($chat);
+        $sent = AgentChatFile::whereIn('agent_chat_message_id', $recent->pluck('id'))->get()->groupBy('agent_chat_message_id');
+
+        return $recent
+            ->map(fn (AgentChatMessage $m) => ['role' => $m->role, 'content' => $m->content
+                . (isset($sent[$m->id]) ? "\n\n[Sent with this message: " . $sent[$m->id]->map(fn ($f) => "file #{$f->id} {$f->original_name}")->implode(', ') . ']' : '')])
             // The API needs the history to start with the user and alternate roles
             ->skipUntil(fn (array $m) => $m['role'] === 'user')
             ->reduce(function (array $carry, array $m) {
@@ -252,7 +278,9 @@ class AgentChatService
         }
 
         return collect($cards)->values()
-            ->map(fn ($c, $i) => ($i + 1) . ". {$c['type']} #{$c['id']} ({$c['title']})")
+            ->map(fn ($c, $i) => ($i + 1) . '. ' . (isset($c['opportunity_id'])
+                ? "{$c['badge']} on opportunity #{$c['opportunity_id']}"
+                : "{$c['type']} #{$c['id']}") . " ({$c['title']})")
             ->implode('; ');
     }
 
@@ -261,6 +289,7 @@ class AgentChatService
         $today = now()->format('l, F j, Y, g:i A') . ' (Pacific time)';
         $recordsShown = $this->recordsShown($chat);
         $changesMade = $this->changesMade($chat);
+        $chatFiles = $this->files->chatFilesSummary($chat);
 
         return <<<TEXT
             You are the Floor Manager agent for RM Flooring, a flooring company. Staff talk to you
@@ -281,6 +310,10 @@ class AgentChatService
               cancelled (update_rfm). Booking puts it in the RFM calendar and notifies the estimator
               (and installer) the same way the RFM form does; the project manager and the customer are
               only notified when the user asks. get_opportunity lists a job's measures with their ids.
+            - Attach files the user sends in the chat to a job (attach_files): photos, PDFs, documents.
+              You can see the photos and PDFs sent with the latest message, so you can tell what they are
+              (a scope of work, a damage photo...) and read them, e.g. to get a customer's details from a
+              work order. Add a note to a job (add_note), including logging a call, email or visit.
             You can't create estimates, sales, work orders or anything else yet. If asked, say that's
             coming later.
 
@@ -310,6 +343,12 @@ class AgentChatService
             what actually went out; if "not_sent" lists something the user asked for, say so plainly),
             and pass on any heads_up.
 
+            Files and notes: when the user sends files and says which job they're for, attach them; if
+            they don't say, ask which job (unless the chat is clearly about one job, then attach them there
+            and say so). Only attach the files they mean. A note should say what the user told you, in
+            their words, without adding anything; for a call or email start with who it was with, e.g.
+            "Call with Jane Smith: ...". Don't add a note unless they ask for one.
+
             How to work:
             - Search before you answer or create. Never guess an id, job number or status.
             - Only create or change what the user asked for. Don't change a status or field they
@@ -332,6 +371,9 @@ class AgentChatService
 
             Changes made in this chat:
             {$changesMade}
+
+            Files sent in this chat:
+            {$chatFiles}
             TEXT;
     }
 }

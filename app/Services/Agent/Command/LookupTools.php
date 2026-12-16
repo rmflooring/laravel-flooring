@@ -190,6 +190,16 @@ class LookupTools
                     'scheduled' => $w->scheduled_date?->format('D M j, Y') . ($w->scheduled_time ? ' ' . $w->scheduled_time : ''),
                 ])->values()->all(),
             ])->values()->all(),
+            // Latest notes, so "what's the latest on this job" can be answered
+            'recent_notes' => $opp->notes()->with('user')->latest('id')->limit(5)->get()->map(fn ($n) => [
+                'by' => $n->user?->name,
+                'at' => $n->created_at?->format('D M j, Y g:i A'),
+                'note' => \Illuminate\Support\Str::limit($n->body, 500),
+            ])->values()->all(),
+            'files' => [
+                'photos_and_videos' => $opp->documents()->where('category', 'media')->count(),
+                'documents' => $opp->documents()->whereIn('category', ['documents', 'generated_document'])->count(),
+            ],
             'pick_tickets' => $pickTickets->map(fn (PickTicket $pt) => [
                 'pt_number' => $pt->pt_number,
                 'status' => $pt->status_label,

@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Pages;
 use App\Http\Controllers\Controller;
 use App\Models\AgentAction;
 use App\Models\AgentChat;
+use App\Models\AgentChatFile;
 use App\Models\AgentChatMessage;
 use App\Services\Agent\AgentToolValidationException;
 use App\Services\Agent\Command\AgentActionService;
+use App\Services\Agent\Command\AgentChatFileService;
 use App\Services\Agent\Command\AgentChatService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -33,12 +35,21 @@ class AgentController extends Controller
         return $this->chatView($request, $agentChat);
     }
 
-    public function send(Request $request, AgentChatService $service): JsonResponse
+    public function send(Request $request, AgentChatService $service, AgentChatFileService $fileService): JsonResponse
     {
         $validated = $request->validate([
-            'message' => ['required', 'string', 'max:4000'],
+            'message' => ['nullable', 'required_without:files', 'string', 'max:4000'],
             'chat_id' => ['nullable', 'integer', 'exists:agent_chats,id'],
+            'files' => ['nullable', 'array', 'max:' . AgentChatFileService::MAX_FILES],
+            'files.*' => ['file', 'max:' . AgentChatFileService::MAX_KB],
+        ], [
+            'files.max' => 'You can send up to ' . AgentChatFileService::MAX_FILES . ' files at a time.',
+            'files.*.max' => 'Each file can be up to ' . (AgentChatFileService::MAX_KB / 1024) . ' MB.',
         ]);
+
+        $uploads = $request->file('files', []);
+        $validated['message'] = trim((string) ($validated['message'] ?? ''))
+            ?: (count($uploads) === 1 ? '(sent a file)' : '(sent ' . count($uploads) . ' files)');
 
         if (! empty($validated['chat_id'])) {
             $chat = AgentChat::findOrFail($validated['chat_id']);
@@ -56,7 +67,8 @@ class AgentController extends Controller
         }
 
         try {
-            $reply = $service->send($request->user(), $chat, $validated['message']);
+            $files = $uploads ? $fileService->store($chat, $request->user(), $uploads) : collect();
+            $reply = $service->send($request->user(), $chat, $validated['message'], $files);
         } catch (\Throwable $e) {
             Log::error('[Agent page] send failed', ['chat_id' => $chat->id, 'message' => $e->getMessage()]);
 
@@ -68,8 +80,26 @@ class AgentController extends Controller
 
         return response()->json([
             'message' => $this->messagePayload($reply),
+            // The user's own message as saved, so its file chips link to the stored files
+            'sent' => isset($files) && $files->isNotEmpty() ? $this->filesPayload($files) : [],
             'chat' => $this->chatSummary($chat->fresh()),
         ]);
+    }
+
+    /** A file sent in a chat, for its owner to look at again. */
+    public function file(Request $request, AgentChatFile $agentChatFile)
+    {
+        abort_unless($agentChatFile->user_id === $request->user()->id, 403);
+
+        $path = \Illuminate\Support\Facades\Storage::disk($agentChatFile->disk)->path($agentChatFile->path);
+
+        // Only photos and PDFs open in the browser; anything else (HTML, SVG...) downloads,
+        // so an uploaded file can never run as a page on this site.
+        if (in_array($agentChatFile->mime_type, [...AgentChatFile::IMAGE_TYPES, 'application/pdf'], true)) {
+            return response()->file($path, ['Content-Type' => $agentChatFile->mime_type]);
+        }
+
+        return response()->download($path, $agentChatFile->original_name);
     }
 
     /** The Undo button on a card. */
@@ -127,8 +157,12 @@ class AgentController extends Controller
     {
         $messages = $chat->messages()->get();
         $actions = AgentAction::where('agent_chat_id', $chat->id)->get()->keyBy('id');
+        $files = AgentChatFile::where('agent_chat_id', $chat->id)->get()->groupBy('agent_chat_message_id');
 
-        return $messages->map(fn (AgentChatMessage $m) => $this->messagePayload($m, $actions));
+        return $messages->map(fn (AgentChatMessage $m) => [
+            ...$this->messagePayload($m, $actions),
+            'files' => isset($files[$m->id]) ? $this->filesPayload($files[$m->id]) : [],
+        ]);
     }
 
     /**
@@ -159,6 +193,17 @@ class AgentController extends Controller
             'cards' => $cards,
             'is_error' => $m->is_error,
         ];
+    }
+
+    private function filesPayload($files): array
+    {
+        return collect($files)->map(fn (AgentChatFile $f) => [
+            'id' => $f->id,
+            'name' => $f->original_name,
+            'size' => AgentChatFile::size((int) $f->size_bytes),
+            'url' => route('pages.agent.files.show', $f),
+            'is_image' => in_array($f->mime_type, AgentChatFile::IMAGE_TYPES, true),
+        ])->values()->all();
     }
 
     private function chatSummary(AgentChat $chat): array
