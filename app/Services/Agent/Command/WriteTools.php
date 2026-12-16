@@ -42,7 +42,7 @@ class WriteTools
 
     // ── create_customer ──────────────────────────────────────────────────────
 
-    public function createCustomer(User $user, AgentChat $chat, array $in): array
+    public function createCustomer(User $user, ?AgentChat $chat, array $in): array
     {
         if (! $this->allowed($user, 'create customers')) {
             return $this->denied('create customers');
@@ -195,7 +195,7 @@ class WriteTools
 
     // ── create_opportunity ───────────────────────────────────────────────────
 
-    public function createOpportunity(User $user, AgentChat $chat, array $in): array
+    public function createOpportunity(User $user, ?AgentChat $chat, array $in): array
     {
         if (! $this->allowed($user, 'create opportunities')) {
             return $this->denied('create opportunities');
@@ -288,7 +288,7 @@ class WriteTools
 
     // ── update_opportunity ───────────────────────────────────────────────────
 
-    public function updateOpportunity(User $user, AgentChat $chat, array $in): array
+    public function updateOpportunity(User $user, ?AgentChat $chat, array $in): array
     {
         if (! $this->allowed($user, 'edit opportunities')) {
             return $this->denied('edit opportunities');
@@ -381,7 +381,7 @@ class WriteTools
      * the estimator and any installer by email + text, as the form does; the PM and
      * the customer only when the user asks.
      */
-    public function createRfm(User $user, AgentChat $chat, array $in): array
+    public function createRfm(User $user, ?AgentChat $chat, array $in): array
     {
         if (! $this->allowed($user, 'create rfms')) {
             return $this->denied('book measures (RFMs)');
@@ -465,7 +465,7 @@ class WriteTools
 
     // ── update_rfm ───────────────────────────────────────────────────────────
 
-    public function updateRfm(User $user, AgentChat $chat, array $in): array
+    public function updateRfm(User $user, ?AgentChat $chat, array $in): array
     {
         if (! $this->allowed($user, 'edit rfms')) {
             return $this->denied('edit measures (RFMs)');

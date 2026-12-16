@@ -382,6 +382,23 @@ immediately (no confirm step); every one is logged in `agent_actions` and its ca
 - Measured on dev: a 2-message chat cost $0.065 instead of $0.16 (the instructions + tools, ~6.5k tokens, are
   read from cache at $0.20/M instead of $4/M).
 
+## Email agent gets the Agent page's job, measure and estimate tools (2026-12-16)
+
+- `AgentToolRegistry::forEmail()` = the email-only tools + `EMAIL_SHARED_TOOLS` taken from `forCommand()`:
+  get_opportunity, update_opportunity (replaces the old email version; now also status, job number,
+  salesperson; `requires_rfm` is mapped to `requires_measure`), create_rfm, update_rfm,
+  search_estimate_catalog, create_estimate. Same code, same rules, same access grid as the Agent page.
+- `ProcessAgentTask::dispatchSharedTool` runs them as the sender with no chat (`WriteTools`/`EstimateTools`
+  take `?AgentChat`), and holds writes to the task's resolved opportunity (update_rfm: the measure's job).
+  Each write is an `agent_actions` row; the task's undo_data gets `{type: agent_action, action_id}` and
+  `UndoLastActionService` undoes it via `AgentActionService` (same safety checks) from Agent Tasks.
+- Held results (open measure / draft already exists) come back to Claude, which asks by
+  request_clarification; the reply resumes the task and it can pass confirmed_new.
+- The user message now starts with today's date (Pacific) for booking. MAX_TOOL_ITERATIONS 5 -> 12.
+  The final text is told to be plain text (it goes into the reply email) and not to mention Undo links.
+- `FindOpportunityService` job-number match: still exact, plus the same characters ignoring punctuation,
+  or the number without a trailing "(SM)"-style tag (score 0.95).
+
 ## Agent page — start a draft estimate (2026-12-16) — Phase 2 step 1
 
 - Scope agreed with Richard: ONLY what's asked. The agent adds the rooms and lines the user names (or that are

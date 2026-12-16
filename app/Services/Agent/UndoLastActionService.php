@@ -27,7 +27,7 @@ use App\Models\OpportunityNote;
  */
 class UndoLastActionService
 {
-    public const UNDOABLE_TYPES = ['attach_images', 'attach_document', 'log_communication', 'update_opportunity'];
+    public const UNDOABLE_TYPES = ['attach_images', 'attach_document', 'log_communication', 'update_opportunity', 'agent_action'];
 
     public function execute(AgentTask $task): string
     {
@@ -60,6 +60,7 @@ class UndoLastActionService
                 'attach_images', 'attach_document' => $this->undoAttachments($data),
                 'log_communication' => $this->undoLogCommunication($data),
                 'update_opportunity' => $this->undoUpdateOpportunity($data),
+                'agent_action' => $this->undoAgentAction($data),
             };
         }
 
@@ -132,5 +133,23 @@ class UndoLastActionService
         $opportunity->update($data['previous_values'] ?? []);
 
         return 'Reverted the opportunity fields to their previous values.';
+    }
+
+    /**
+     * Measures, job changes and estimates made by email use the Agent page's tools, so
+     * they're recorded as agent_actions and undone the same way (same safety checks).
+     */
+    private function undoAgentAction(array $data): string
+    {
+        $action = \App\Models\AgentAction::find($data['action_id'] ?? 0);
+        if (! $action || ! $action->user) {
+            return 'That change could not be found.';
+        }
+
+        try {
+            return app(\App\Services\Agent\Command\AgentActionService::class)->undo($action, $action->user);
+        } catch (AgentToolValidationException $e) {
+            return "{$action->label()}: {$e->getMessage()}";
+        }
     }
 }

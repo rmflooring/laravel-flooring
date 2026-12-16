@@ -220,7 +220,7 @@ class FindOpportunityService
 
             if ($jobNo !== null) {
                 $existingJobNo = trim((string) ($opportunity->job_no ?? ''));
-                $jobNoScore = ($existingJobNo !== '' && strcasecmp($existingJobNo, $jobNo) === 0) ? 1.0 : 0.0;
+                $jobNoScore = $this->jobNoScore($existingJobNo, $jobNo);
                 $score += $jobNoScore * self::JOB_NO_WEIGHT;
             }
 
@@ -270,6 +270,34 @@ class FindOpportunityService
     /**
      * @param  array<int, array{opportunity_id: int, score: float}>  $candidates  Already sorted desc.
      */
+    /**
+     * Exact (ignoring case) = 1. Also near-certain: the same characters ignoring spaces and
+     * punctuation ("26 25949 STR" = "26-25949-STR"), or the job number without a trailing
+     * tag like "(SM)" that people (and Claude) often leave off ("26-25949-STR" for
+     * "26-25949-STR (SM)"). Anything else = 0, as before.
+     */
+    private function jobNoScore(string $existing, string $given): float
+    {
+        if ($existing === '' || $given === '') {
+            return 0.0;
+        }
+        if (strcasecmp($existing, $given) === 0) {
+            return 1.0;
+        }
+
+        $norm = fn (string $v) => strtolower(preg_replace('/[^a-z0-9]/i', '', $v));
+        if (strlen($norm($given)) >= 5 && $norm($existing) === $norm($given)) {
+            return 1.0;
+        }
+
+        $base = trim(preg_replace('/\s*\([^)]*\)\s*$/', '', $existing));
+        if ($base !== $existing && strlen($norm($given)) >= 5 && $norm($base) === $norm($given)) {
+            return 0.95;
+        }
+
+        return 0.0;
+    }
+
     private function maybeAutoResolve(array $candidates): ?int
     {
         if (empty($candidates)) {

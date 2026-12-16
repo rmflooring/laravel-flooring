@@ -11,7 +11,17 @@ namespace App\Services\Agent;
  */
 class AgentToolRegistry
 {
+    /** Agent page tools the email agent also uses, so both behave the same way. */
+    public const EMAIL_SHARED_TOOLS = ['get_opportunity', 'update_opportunity', 'create_rfm', 'update_rfm', 'search_estimate_catalog', 'create_estimate'];
+
     public static function forEmail(): array
+    {
+        $shared = array_values(array_filter(self::forCommand(), fn ($t) => in_array($t['name'], self::EMAIL_SHARED_TOOLS, true)));
+
+        return [...self::emailOnly(), ...$shared];
+    }
+
+    private static function emailOnly(): array
     {
         return [
             [
@@ -104,32 +114,6 @@ class AgentToolRegistry
                                 . 'job number, whatever format it\'s in.',
                         ],
                     ],
-                ],
-            ],
-            [
-                'name' => 'update_opportunity',
-                'description' => 'Update the resolved opportunity. Only two fields are supported in this version: '
-                    . 'whether it requires an RFM (site measure) visit, and assigning a project manager by name. Any '
-                    . 'other requested change (status, job number, sales person, customer details, etc.) is out of '
-                    . 'scope — use request_clarification or no_actionable_intent instead of attempting it.',
-                'input_schema' => [
-                    'type' => 'object',
-                    'properties' => [
-                        'opportunity_id' => [
-                            'type' => 'integer',
-                            'description' => 'The opportunity ID already resolved for this task. Must match exactly.',
-                        ],
-                        'requires_rfm' => [
-                            'type' => 'boolean',
-                            'description' => 'Whether this opportunity requires an RFM (site measure) visit.',
-                        ],
-                        'project_manager_name' => [
-                            'type' => 'string',
-                            'description' => 'Name of the project manager to assign, exactly as it should match an '
-                                . 'existing project manager record for this opportunity\'s customer.',
-                        ],
-                    ],
-                    'required' => ['opportunity_id'],
                 ],
             ],
             [

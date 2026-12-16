@@ -35,7 +35,8 @@ class ProcessAgentTask implements ShouldQueue
     // Several Claude round-trips per task; keep below the queue's retry_after (660s).
     public int $timeout = 600;
 
-    private const MAX_TOOL_ITERATIONS = 5;
+    // Estimates take a few catalog searches before the create
+    private const MAX_TOOL_ITERATIONS = 12;
 
     private const SYSTEM_PROMPT = <<<'TEXT'
         You are the Floor Manager AI Agent. You process staff emails forwarded to the
@@ -57,11 +58,34 @@ class ProcessAgentTask implements ShouldQueue
         scanned document) such as a scope of work, contract, or insurance certificate,
         and is clearly about the opportunity already resolved for this task.
 
-        Only call update_opportunity for the two fields it supports: whether an RFM
-        (site measure) is required, and assigning a project manager by name. It requires
-        an opportunity already resolved for this task. Any other requested change
-        (status, job number, sales person, customer details, etc.) is out of scope —
-        use request_clarification or no_actionable_intent instead.
+        update_opportunity changes the resolved opportunity's status (with a reason for Lost
+        or Closed), job number, whether it needs a measure, project manager or salesperson.
+        Only pass what the email asks to change. Customer details are out of scope.
+
+        Measures (RFMs): create_rfm books one on the resolved opportunity; update_rfm
+        reschedules or changes one (get_opportunity lists the job's measures with their
+        rfm_id). Booking needs the day AND time and what's being measured; if any is
+        missing, use request_clarification. The estimator defaults to Marco Bruni and the
+        address to the job site. Only notify the PM or customer if the email asks. If
+        create_rfm holds because the job already has an open measure, ask (request_clarification)
+        whether to change that one or book another; only pass confirmed_new after the reply
+        says to book another.
+
+        Estimates: create_estimate starts a Draft estimate on the resolved opportunity. Add
+        ONLY the lines the email asks for or that are on a measure sheet or document attached
+        to it; never add labour, waste, freight or anything else on your own, and use
+        quantities exactly as given. Find each product with search_estimate_catalog; if
+        several fit or nothing fits, ask (request_clarification) instead of guessing. Use
+        the room names given; if none are given, use one room with no name (don't ask).
+        Prices come from the catalog unless the email states one. If it holds because a draft
+        already exists, ask whether to start another. After creating, mention every heads_up
+        in your final text.
+
+        These tools only work on the opportunity resolved for this task. Dates and times are
+        Pacific; today's date is in the message.
+
+        Your final text is added to a plain-text reply email: no markdown (no ** or #), short
+        lines, and don't mention Undo links (an admin undoes email changes from Agent Tasks).
 
         A referral company's job information often comes as structured data (a table or
         labeled fields) rather than a sentence — treat a "PM Contact"/"Project Manager"
@@ -230,7 +254,10 @@ class ProcessAgentTask implements ShouldQueue
             ? "Resolved opportunity_id: {$task->opportunity_id}"
             : 'Resolved opportunity_id: none (no unambiguous job number found in the email)';
 
+        $today = now('America/Vancouver')->format('l, F j, Y g:i A');
+
         $base = <<<TEXT
+            Today: {$today} (Pacific)
             From: {$task->requester_email}
             {$opportunityLine}
 
@@ -313,6 +340,10 @@ class ProcessAgentTask implements ShouldQueue
         }
 
         try {
+            if (in_array($name, AgentToolRegistry::EMAIL_SHARED_TOOLS, true)) {
+                return $this->dispatchSharedTool($task, $name, $input, $toolUseId);
+            }
+
             switch ($name) {
                 case 'attach_images':
                     $summary = $attachImages->execute(
@@ -495,6 +526,69 @@ class ProcessAgentTask implements ShouldQueue
                 null,
             ];
         }
+    }
+
+    /**
+     * The tools shared with the Agent page (job changes, measures, estimates). They act as
+     * the sender, are recorded as agent_actions (undone from the Agent Tasks page), and are
+     * held to the opportunity resolved for this task, like the email-only tools.
+     */
+    private function dispatchSharedTool(AgentTask $task, string $name, array $input, string $toolUseId): array
+    {
+        $user = $task->requester;
+        $writes = app(\App\Services\Agent\Command\WriteTools::class);
+        $estimates = app(\App\Services\Agent\Command\EstimateTools::class);
+        $lookups = app(\App\Services\Agent\Command\LookupTools::class);
+
+        if ($name === 'update_opportunity' && array_key_exists('requires_rfm', $input) && ! array_key_exists('requires_measure', $input)) {
+            $input['requires_measure'] = $input['requires_rfm'];
+        }
+
+        // Held to this task's job, as the email-only tools are
+        $oppId = match ($name) {
+            'update_rfm' => (int) \App\Models\Rfm::whereKey((int) ($input['rfm_id'] ?? 0))->value('opportunity_id'),
+            'search_estimate_catalog' => null,
+            default => (int) ($input['opportunity_id'] ?? 0),
+        };
+        if ($oppId !== null && $name !== 'get_opportunity') {
+            if (! $task->opportunity_id) {
+                throw new AgentToolValidationException('No opportunity is resolved for this task yet. Use find_opportunity (or create_opportunity) first.');
+            }
+            if ($oppId !== (int) $task->opportunity_id) {
+                throw new AgentToolValidationException("This task is about opportunity #{$task->opportunity_id}; that " . ($name === 'update_rfm' ? 'measure belongs to another job' : "isn't it") . '.');
+            }
+        }
+
+        $out = match ($name) {
+            'get_opportunity' => $lookups->getOpportunity($user, (int) ($input['opportunity_id'] ?? 0)),
+            'update_opportunity' => $writes->updateOpportunity($user, null, $input),
+            'create_rfm' => $writes->createRfm($user, null, $input),
+            'update_rfm' => $writes->updateRfm($user, null, $input),
+            'search_estimate_catalog' => $estimates->searchCatalog($user, $input),
+            'create_estimate' => $estimates->createEstimate($user, null, $input),
+        };
+
+        $done = collect($out['cards'] ?? [])->filter(fn ($c) => ! empty($c['action']['id']));
+        $event = null;
+        if ($done->isNotEmpty()) {
+            $summary = $done->map(fn ($c) => $c['action']['label'] . ': ' . $c['title']
+                . (empty($c['lines']) ? '' : ' (' . implode('; ', $c['lines']) . ')')
+                . (empty($c['url']) ? '' : "\n{$c['url']}"))->implode("\n");
+            $event = [
+                'terminal' => false,
+                'summary' => $summary,
+                'task_type' => $name,
+                'undo_data' => ['type' => 'agent_action', 'action_id' => (int) $done->first()['action']['id']],
+            ];
+            $this->logMessage($task, 'agent', $summary);
+        } else {
+            $this->logMessage($task, 'agent', $out['summary'] ?? $name);
+        }
+
+        return [
+            ['type' => 'tool_result', 'tool_use_id' => $toolUseId, 'content' => json_encode($out['result'])],
+            $event,
+        ];
     }
 
     /**
