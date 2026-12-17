@@ -28,7 +28,7 @@
                     <!-- Filters / Search -->
                     @include('admin.partials.filter-bar', [
                         'action' => route('admin.vendor_reps.index'),
-                        'searchPlaceholder' => 'Name, email, phone...',
+                        'searchPlaceholder' => 'Name, supplier, email, phone...',
                         'searchValue' => request('search'),
                         'perPageValue' => request('perPage', 15),
                         'perPageOptions' => [15, 25, 50, 100],
@@ -43,6 +43,7 @@
                                     <th scope="col" class="px-4 py-3">
                                         @include('admin.partials.sort-link', ['label' => 'Name', 'field' => 'name'])
                                     </th>
+                                    <th scope="col" class="px-4 py-3">Supplier</th>
                                     <th scope="col" class="px-4 py-3">Phone / Mobile</th>
                                     <th scope="col" class="px-4 py-3">
                                         @include('admin.partials.sort-link', ['label' => 'Email', 'field' => 'email'])
@@ -56,6 +57,13 @@
                                     <tr class="bg-white border-b hover:bg-gray-50">
                                         <td class="px-4 py-3 font-medium text-gray-900 whitespace-nowrap">
                                             <a href="{{ route('admin.vendor_reps.show', $rep) }}" class="text-indigo-600 hover:underline">{{ $rep->name }}</a>
+                                        </td>
+                                        <td class="px-4 py-3 whitespace-nowrap">
+                                            @forelse($rep->vendors as $vendor)
+                                                <a href="{{ route('admin.vendors.show', $vendor) }}" class="text-indigo-600 hover:underline">{{ $vendor->company_name }}</a>@if(!$loop->last), @endif
+                                            @empty
+                                                -
+                                            @endforelse
                                         </td>
                                         <td class="px-4 py-3 whitespace-nowrap">
                                             {{ $rep->phone ?? $rep->mobile ?? '-' }}
@@ -86,7 +94,7 @@
                                     </tr>
                                 @empty
                                     <tr class="bg-white border-b">
-                                        <td colspan="5" class="px-6 py-8 text-center text-gray-500">
+                                        <td colspan="6" class="px-6 py-8 text-center text-gray-500">
                                             No vendor reps found.
                                             <a href="{{ route('admin.vendor_reps.create') }}" class="text-blue-600 hover:underline">
                                                 Add the first one

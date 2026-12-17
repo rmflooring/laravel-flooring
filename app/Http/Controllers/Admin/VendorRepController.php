@@ -18,7 +18,8 @@ class VendorRepController extends Controller
                 $q->where('name', 'like', "%{$search}%")
                   ->orWhere('email', 'like', "%{$search}%")
                   ->orWhere('phone', 'like', "%{$search}%")
-                  ->orWhere('mobile', 'like', "%{$search}%");
+                  ->orWhere('mobile', 'like', "%{$search}%")
+                  ->orWhereHas('vendors', fn ($v) => $v->where('company_name', 'like', "%{$search}%"));
             });
         }
 
