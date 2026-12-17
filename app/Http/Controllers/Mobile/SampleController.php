@@ -17,7 +17,35 @@ class SampleController extends Controller
     // INDEX — sample listing
     // -----------------------------------------------------------------------
 
-    public function index(Request $request)
+    /**
+     * Samples home on the phone: what's checked out right now (one card per checkout),
+     * with Check out / Return buttons at the top.
+     */
+    public function index()
+    {
+        $open = SampleCheckout::whereNull('returned_at')
+            ->whereNotNull('checkout_number')
+            ->with(['customer', 'user', 'sample.productStyle.productLine', 'sampleSet.productLine'])
+            ->orderBy('id')
+            ->get()
+            ->groupBy('checkout_number')
+            ->map(fn ($lines, $number) => (object) [
+                'number'  => $number,
+                'first'   => $lines->first(),
+                'count'   => $lines->count(),
+                'due'     => $lines->min('due_back_at'),
+                'overdue' => $lines->contains(fn ($l) => $l->is_overdue),
+                'lines'   => $lines,
+            ])
+            // overdue first, then soonest due
+            ->sortBy(fn ($c) => [$c->overdue ? 0 : 1, $c->due?->timestamp ?? PHP_INT_MAX])
+            ->values();
+
+        return view('mobile.samples.index', ['checkouts' => $open]);
+    }
+
+    /** The full sample list (search / status filter) — was the Samples home. */
+    public function browse(Request $request)
     {
         $search = $request->input('search');
         $status = $request->input('status', 'active');
@@ -43,7 +71,7 @@ class SampleController extends Controller
 
         $samples = $query->orderBy('sample_id')->paginate(25)->withQueryString();
 
-        return view('mobile.samples.index', compact('samples', 'search', 'status'));
+        return view('mobile.samples.browse', compact('samples', 'search', 'status'));
     }
 
     // -----------------------------------------------------------------------
@@ -289,5 +317,140 @@ class SampleController extends Controller
         return redirect()->route('mobile.samples.checkouts.show', $checkoutNumber)->with('success',
             $toReturn->count() . ' ' . \Illuminate\Support\Str::plural('item', $toReturn->count()) . ' returned. '
             . ($left ? "{$left} still out." : 'Everything on this checkout is back.'));
+    }
+
+    // -----------------------------------------------------------------------
+    // CHECK OUT (several samples / sets in one checkout, scan or search to add)
+    // -----------------------------------------------------------------------
+
+    public function newCheckout()
+    {
+        $staffUsers = User::whereHas('roles', fn ($q) => $q->whereNotIn('name', ['installer']))
+            ->orderBy('name')
+            ->get(['id', 'name']);
+
+        return view('mobile.samples.checkout-new', [
+            'staffUsers'  => $staffUsers,
+            'defaultDays' => (int) Setting::get('sample_checkout_days', 5),
+        ]);
+    }
+
+    /**
+     * Saves through the desktop checkout (same rules, numbering and messages), then
+     * lands on the phone's checkout page instead of the desktop one.
+     */
+    public function storeNewCheckout(Request $request)
+    {
+        // The card is entered on the checkout page (desktop), never from the phone form
+        $request->request->remove('card_number');
+        $request->request->remove('card_expiry');
+        $request->request->remove('card_name');
+
+        $response = app(\App\Http\Controllers\Pages\SampleController::class)->storeCheckout($request);
+
+        $prefix = rtrim(route('pages.samples.checkouts.index'), '/') . '/';
+        if ($response instanceof \Illuminate\Http\RedirectResponse && str_starts_with($response->getTargetUrl(), $prefix)) {
+            $number = rawurldecode(\Illuminate\Support\Str::after($response->getTargetUrl(), $prefix));
+            return redirect()->route('mobile.samples.checkouts.show', $number);
+        }
+
+        return $response;
+    }
+
+    /**
+     * Turns a scanned QR (or typed code) into a cart line for the phone checkout:
+     * sample labels (/scan/SMP-0001) and set labels (/scan/SET-0001) or the bare ID.
+     */
+    public function lookupForCheckout(Request $request)
+    {
+        $code = $this->codeFrom((string) $request->input('code'));
+
+        if (str_starts_with($code, 'SET-')) {
+            $set = SampleSet::with('productLine')->where('set_id', $code)->first();
+            if (! $set) {
+                return response()->json(['error' => "No set {$code} found."], 404);
+            }
+            if ($set->status !== 'active') {
+                return response()->json(['error' => "{$set->set_id} isn't available (" . str_replace('_', ' ', $set->status) . ').'], 422);
+            }
+
+            return response()->json([
+                'cart_key' => 'set-' . $set->id, 'type' => 'set', 'id' => $set->id, 'display_id' => $set->set_id,
+                'style_name' => $set->name, 'manufacturer' => $set->productLine?->manufacturer, 'available_qty' => 1,
+            ]);
+        }
+
+        $sample = Sample::with('productStyle.productLine')->where('sample_id', $code)->first();
+        if (! $sample) {
+            return response()->json(['error' => $code ? "No sample {$code} found." : 'That QR code isn\'t a sample label.'], 404);
+        }
+        if ($sample->status === 'discontinued' || $sample->available_qty < 1) {
+            return response()->json(['error' => "{$sample->sample_id} has none available to check out."], 422);
+        }
+
+        return response()->json([
+            'cart_key' => 'sample-' . $sample->id, 'type' => 'sample', 'id' => $sample->id, 'display_id' => $sample->sample_id,
+            'style_name' => $sample->productStyle?->name, 'manufacturer' => $sample->productStyle?->productLine?->manufacturer,
+            'available_qty' => $sample->available_qty,
+        ]);
+    }
+
+    // -----------------------------------------------------------------------
+    // RETURN — scan a receipt or a sample label, or type the checkout number
+    // -----------------------------------------------------------------------
+
+    public function returnScan()
+    {
+        return view('mobile.samples.return');
+    }
+
+    public function findForReturn(Request $request)
+    {
+        $raw  = trim((string) $request->input('code'));
+        $code = $this->codeFrom($raw);
+
+        // A receipt QR (/m/samples/checkouts/CO-0012) or a typed checkout number
+        if (preg_match('~samples/checkouts/([^/?#]+)~', $raw, $m)) {
+            $code = strtoupper(rawurldecode($m[1]));
+        } elseif (preg_match('/^\d+$/', $code)) {
+            $code = 'CO-' . str_pad($code, 4, '0', STR_PAD_LEFT);
+        }
+
+        if (str_starts_with($code, 'CO-')) {
+            return SampleCheckout::where('checkout_number', $code)->exists()
+                ? redirect()->route('mobile.samples.checkouts.show', $code)
+                : back()->with('error', "No checkout {$code} found.");
+        }
+
+        // A sample or set label: open the checkout it's out on
+        $lines = SampleCheckout::whereNull('returned_at')
+            ->where(fn ($q) => $q->whereHas('sample', fn ($s) => $s->where('sample_id', $code))
+                ->orWhereHas('sampleSet', fn ($s) => $s->where('set_id', $code)))
+            ->latest('checked_out_at')
+            ->get();
+
+        if ($lines->isEmpty()) {
+            return back()->with('error', $code ? "{$code} isn't checked out right now." : 'That QR code isn\'t a receipt or sample label.');
+        }
+
+        $redirect = redirect()->route('mobile.samples.checkouts.show', $lines->first()->checkout_number);
+
+        return $lines->pluck('checkout_number')->unique()->count() > 1
+            ? $redirect->with('error', "{$code} is out on more than one checkout; this is the most recent.")
+            : $redirect;
+    }
+
+    /** SMP-0001 / SET-0001 / CO-0001 from a scanned URL or typed text. */
+    private function codeFrom(string $raw): string
+    {
+        $raw = trim($raw);
+        if (preg_match('~/scan/([A-Za-z]+-\d+)~', $raw, $m)) {
+            return strtoupper($m[1]);
+        }
+        if (preg_match('~/sample/([A-Za-z]+-\d+)~', $raw, $m)) {
+            return strtoupper($m[1]);
+        }
+
+        return strtoupper($raw);
     }
 }

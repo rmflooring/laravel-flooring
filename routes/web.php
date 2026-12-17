@@ -2408,6 +2408,39 @@ Route::middleware(['auth.mobile'])->prefix('m')->name('mobile.')->group(function
         ->middleware('role_or_permission:admin|view samples')
         ->name('samples.index');
 
+    Route::get('samples/browse', [\App\Http\Controllers\Mobile\SampleController::class, 'browse'])
+        ->middleware('role_or_permission:admin|view samples')
+        ->name('samples.browse');
+
+    Route::get('samples/check-out', [\App\Http\Controllers\Mobile\SampleController::class, 'newCheckout'])
+        ->middleware('role_or_permission:admin|manage sample checkouts')
+        ->name('samples.checkout.new');
+
+    Route::post('samples/check-out', [\App\Http\Controllers\Mobile\SampleController::class, 'storeNewCheckout'])
+        ->middleware('role_or_permission:admin|manage sample checkouts')
+        ->name('samples.checkout.new.store');
+
+    Route::get('samples/check-out/lookup', [\App\Http\Controllers\Mobile\SampleController::class, 'lookupForCheckout'])
+        ->middleware('role_or_permission:admin|manage sample checkouts')
+        ->name('samples.checkout.lookup');
+
+    // Same searches the desktop checkout uses
+    Route::get('samples/check-out/search', [\App\Http\Controllers\Pages\SampleController::class, 'searchAvailable'])
+        ->middleware('role_or_permission:admin|manage sample checkouts')
+        ->name('samples.checkout.search');
+
+    Route::get('samples/check-out/customers', [\App\Http\Controllers\Pages\SampleController::class, 'searchCheckoutCustomers'])
+        ->middleware('role_or_permission:admin|manage sample checkouts')
+        ->name('samples.checkout.customers');
+
+    Route::get('samples/return', [\App\Http\Controllers\Mobile\SampleController::class, 'returnScan'])
+        ->middleware('role_or_permission:admin|manage sample checkouts')
+        ->name('samples.return');
+
+    Route::get('samples/return/find', [\App\Http\Controllers\Mobile\SampleController::class, 'findForReturn'])
+        ->middleware('role_or_permission:admin|manage sample checkouts')
+        ->name('samples.return.find');
+
     Route::get('sample/{sampleId}', [\App\Http\Controllers\Mobile\SampleController::class, 'show'])
         ->middleware('role_or_permission:admin|view samples')
         ->name('samples.show');

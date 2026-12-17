@@ -1,98 +1,59 @@
-{{-- resources/views/mobile/samples/index.blade.php --}}
+{{-- resources/views/mobile/samples/index.blade.php — Samples home: what's out, check out, return --}}
 <x-mobile-layout title="Samples">
 
-    {{-- Search & Filter --}}
-    <form method="GET" action="{{ route('mobile.samples.index') }}" class="space-y-2">
-        <div class="relative">
-            <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 15.803 7.5 7.5 0 0016.803 15.803z"/>
-            </svg>
-            <input type="text" name="search" value="{{ $search }}" placeholder="Search sample ID, style, or location…"
-                   class="w-full pl-9 pr-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-amber-500">
+    @if (session('success'))
+        <div class="rounded-xl border border-green-200 bg-green-50 px-4 py-3">
+            <span class="text-sm font-medium text-green-800">{{ session('success') }}</span>
         </div>
-        <div class="flex gap-2 flex-wrap">
-            @foreach (['active' => 'Active', 'all' => 'All', 'checked_out' => 'Out', 'discontinued' => 'Discontinued'] as $val => $label)
-                <button type="submit" name="status" value="{{ $val }}"
-                        class="px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors
-                               {{ $status === $val
-                                   ? 'bg-amber-600 border-amber-600 text-white'
-                                   : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400' }}">
-                    {{ $label }}
-                </button>
-            @endforeach
-        </div>
-    </form>
-
-    {{-- Results --}}
-    @if ($samples->isEmpty())
-        <div class="text-center py-12 text-gray-400 dark:text-gray-500">
-            <svg class="w-10 h-10 mx-auto mb-3 opacity-40" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M9.568 3H5.25A2.25 2.25 0 003 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 005.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 009.568 3z"/>
-                <path stroke-linecap="round" stroke-linejoin="round" d="M6 6h.008v.008H6V6z"/>
-            </svg>
-            <p class="text-sm">No samples found</p>
-        </div>
-    @else
-        <div class="space-y-2">
-            @foreach ($samples as $sample)
-                @php
-                    $statusBadge = [
-                        'active'       => 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300',
-                        'checked_out'  => 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300',
-                        'discontinued' => 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300',
-                        'retired'      => 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300',
-                        'lost'         => 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300',
-                    ];
-                    $badgeClass = $statusBadge[$sample->status] ?? 'bg-gray-100 text-gray-700';
-                    $statusLabel = \App\Models\Sample::STATUSES[$sample->status] ?? ucfirst($sample->status);
-                    $styleName = $sample->productStyle?->name ?? '—';
-                    $lineName  = $sample->productStyle?->productLine?->name ?? null;
-                @endphp
-                <a href="{{ route('mobile.samples.show', $sample->sample_id) }}"
-                   class="flex items-start gap-3 bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 px-4 py-3.5 shadow-sm active:bg-gray-50 dark:active:bg-gray-750">
-                    <div class="flex-1 min-w-0">
-                        <div class="flex items-center gap-2 mb-0.5">
-                            <span class="font-semibold text-sm text-gray-900 dark:text-white">{{ $sample->sample_id }}</span>
-                            <span class="shrink-0 text-xs font-medium px-2 py-0.5 rounded-full {{ $badgeClass }}">
-                                {{ $statusLabel }}
-                            </span>
-                        </div>
-                        <p class="text-xs text-gray-700 dark:text-gray-300 truncate">{{ $styleName }}</p>
-                        <div class="flex items-center gap-3 mt-0.5">
-                            @if ($lineName)
-                                <span class="text-xs text-gray-400 dark:text-gray-500 truncate">{{ $lineName }}</span>
-                            @endif
-                            @if ($sample->location)
-                                <span class="text-xs text-gray-400 dark:text-gray-500">{{ $sample->location }}</span>
-                            @endif
-                            @if ($sample->status === 'active')
-                                <span class="text-xs text-gray-400 dark:text-gray-500">Qty: {{ $sample->available_qty }}</span>
-                            @endif
-                        </div>
-                    </div>
-                    <svg class="w-4 h-4 text-gray-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
-                    </svg>
-                </a>
-            @endforeach
-        </div>
-
-        {{-- Pagination --}}
-        @if ($samples->hasPages())
-            <div class="flex items-center justify-between pt-1">
-                @if ($samples->onFirstPage())
-                    <span class="text-sm text-gray-300 dark:text-gray-600">Previous</span>
-                @else
-                    <a href="{{ $samples->previousPageUrl() }}" class="text-sm text-amber-600 dark:text-amber-400 font-medium">Previous</a>
-                @endif
-                <span class="text-xs text-gray-400">{{ $samples->currentPage() }} / {{ $samples->lastPage() }}</span>
-                @if ($samples->hasMorePages())
-                    <a href="{{ $samples->nextPageUrl() }}" class="text-sm text-amber-600 dark:text-amber-400 font-medium">Next</a>
-                @else
-                    <span class="text-sm text-gray-300 dark:text-gray-600">Next</span>
-                @endif
-            </div>
-        @endif
     @endif
+
+    @can('manage sample checkouts')
+        <div class="grid grid-cols-2 gap-3">
+            <a href="{{ route('mobile.samples.checkout.new') }}"
+               class="flex flex-col items-center justify-center gap-2 rounded-2xl bg-amber-600 px-3 py-5 text-white shadow-sm">
+                <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3"/></svg>
+                <span class="text-sm font-semibold">Check out samples</span>
+            </a>
+            <a href="{{ route('mobile.samples.return') }}"
+               class="flex flex-col items-center justify-center gap-2 rounded-2xl bg-blue-600 px-3 py-5 text-white shadow-sm active:bg-blue-700">
+                <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18"/></svg>
+                <span class="text-sm font-semibold">Return samples</span>
+            </a>
+        </div>
+    @endcan
+
+    <div class="flex items-center justify-between pt-1">
+        <p class="text-xs font-bold uppercase tracking-wide text-gray-400">Checked out ({{ $checkouts->count() }})</p>
+        <a href="{{ route('mobile.samples.browse') }}" class="text-xs font-semibold text-blue-600">Browse all samples →</a>
+    </div>
+
+    @forelse ($checkouts as $c)
+        <a href="{{ route('mobile.samples.checkouts.show', $c->number) }}"
+           class="block rounded-xl border bg-white dark:bg-gray-800 shadow-sm px-4 py-3 active:bg-gray-50 {{ $c->overdue ? 'border-red-300' : 'border-gray-200 dark:border-gray-700' }}">
+            <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0">
+                    <p class="text-sm font-semibold text-gray-900 dark:text-white truncate">{{ $c->first->borrower_name }}</p>
+                    <p class="text-xs text-gray-500 dark:text-gray-400 font-mono">{{ $c->number }}</p>
+                </div>
+                <div class="text-right shrink-0">
+                    <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium {{ $c->overdue ? 'bg-red-100 text-red-800' : 'bg-blue-100 text-blue-800' }}">
+                        {{ $c->count }} out
+                    </span>
+                    @if ($c->due)
+                        <p class="mt-1 text-xs {{ $c->overdue ? 'text-red-600 font-semibold' : 'text-gray-500 dark:text-gray-400' }}">
+                            {{ $c->overdue ? 'Overdue · was due' : 'Due' }} {{ $c->due->format('M j') }}
+                        </p>
+                    @endif
+                </div>
+            </div>
+            <p class="mt-2 text-xs text-gray-600 dark:text-gray-300 truncate">
+                {{ $c->lines->take(3)->map(fn ($l) => $l->sampleSet?->set_id ?? $l->sample?->sample_id ?? $l->manual_description)->filter()->join(', ') }}{{ $c->count > 3 ? ' +' . ($c->count - 3) . ' more' : '' }}
+            </p>
+        </a>
+    @empty
+        <div class="text-center py-10 text-gray-400 dark:text-gray-500">
+            <p class="text-sm">Nothing is checked out right now.</p>
+        </div>
+    @endforelse
 
 </x-mobile-layout>
