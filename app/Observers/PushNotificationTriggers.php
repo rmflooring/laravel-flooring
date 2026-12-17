@@ -23,6 +23,7 @@ class PushNotificationTriggers
     {
         SmsMessage::created(fn (SmsMessage $m) => self::safely(fn () => self::smsReceived($m)));
         IncomingLead::created(fn (IncomingLead $l) => self::safely(fn () => self::leadReceived($l)));
+        \App\Models\Message::created(fn (\App\Models\Message $m) => self::safely(fn () => self::internalMessage($m)));
 
         Rfm::created(fn (Rfm $rfm) => self::safely(fn () => self::rfmAssigned($rfm, true, true)));
         Rfm::updating(function (Rfm $rfm) {
@@ -89,6 +90,32 @@ class PushNotificationTriggers
             $text,
             $conversation ? route('mobile.sms.show', $conversation) : route('mobile.sms.index'),
             'sms-' . ($conversation?->id ?? 'new'), // one notification per conversation, replaced as new texts arrive
+        );
+    }
+
+    /** An internal message: everyone else in the conversation. */
+    private static function internalMessage(\App\Models\Message $message): void
+    {
+        $thread = $message->thread;
+        if (! $thread) {
+            return;
+        }
+
+        $recipients = $thread->participants()->where('users.id', '<>', $message->sender_id)->get();
+        if ($recipients->isEmpty()) {
+            return;
+        }
+
+        $sender = $message->sender?->name ?? 'Someone';
+        $body   = \Illuminate\Support\Str::limit(preg_replace('/\s+/', ' ', trim((string) $message->body)), 140);
+
+        self::push()->notifyUsers(
+            $recipients,
+            'messages',
+            $sender . ($thread->subject ? ': ' . $thread->subject : ''),
+            $body,
+            route('mobile.messages.show', $thread),
+            'msg-' . $thread->id, // one notification per conversation, replaced by newer messages
         );
     }
 

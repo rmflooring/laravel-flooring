@@ -2383,6 +2383,15 @@ Route::middleware(['auth.mobile'])->prefix('m')->name('mobile.')->group(function
     Route::get('opportunities', [\App\Http\Controllers\Mobile\OpportunityController::class, 'index'])
         ->name('opportunities.index');
 
+    // Internal (staff-to-staff) messages — same threads as /pages/messages
+    Route::get('messages', [\App\Http\Controllers\Mobile\MessageController::class, 'index'])->name('messages.index');
+    Route::get('messages/new', [\App\Http\Controllers\Mobile\MessageController::class, 'create'])->name('messages.create');
+    Route::get('messages/api/users', [\App\Http\Controllers\Mobile\MessageController::class, 'searchUsers'])->name('messages.api.users');
+    Route::get('messages/api/jobs', [\App\Http\Controllers\Mobile\MessageController::class, 'searchJobs'])->name('messages.api.jobs');
+    Route::post('messages', [\App\Http\Controllers\Mobile\MessageController::class, 'store'])->name('messages.store');
+    Route::get('messages/{thread}', [\App\Http\Controllers\Mobile\MessageController::class, 'show'])->whereNumber('thread')->name('messages.show');
+    Route::post('messages/{thread}/reply', [\App\Http\Controllers\Mobile\MessageController::class, 'reply'])->whereNumber('thread')->name('messages.reply');
+
     Route::get('opportunity/{opportunity}', [\App\Http\Controllers\Mobile\OpportunityController::class, 'show'])
         ->name('opportunity.show');
 

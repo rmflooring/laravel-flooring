@@ -11,6 +11,10 @@ use Illuminate\Support\Facades\DB;
 
 class MessageController extends Controller
 {
+    /** View folder and route-name prefix; the phone version (Mobile\MessageController) swaps these. */
+    protected string $views  = 'pages.messages.';
+    protected string $routes = 'pages.messages.';
+
     public function index(Request $request)
     {
         $userId = auth()->id();
@@ -38,7 +42,7 @@ class MessageController extends Controller
         $preThreadableId   = $request->get('threadable_id');
         $preOpen           = $request->boolean('new');
 
-        return view('pages.messages.index', compact('threads', 'preThreadableType', 'preThreadableId', 'preOpen'));
+        return view($this->views . 'index', compact('threads', 'preThreadableType', 'preThreadableId', 'preOpen'));
     }
 
     public function show(MessageThread $thread)
@@ -61,7 +65,7 @@ class MessageController extends Controller
         // Mark read
         $thread->participants()->updateExistingPivot($userId, ['last_read_at' => now()]);
 
-        return view('pages.messages.show', compact('thread'));
+        return view($this->views . 'show', compact('thread'));
     }
 
     public function store(Request $request)
@@ -112,7 +116,7 @@ class MessageController extends Controller
             return $thread;
         });
 
-        return redirect()->route('pages.messages.show', $thread)
+        return redirect()->route($this->routes . 'show', $thread)
             ->with('success', 'Message sent.');
     }
 
@@ -136,7 +140,7 @@ class MessageController extends Controller
         // Mark sender as read
         $thread->participants()->updateExistingPivot($userId, ['last_read_at' => now()]);
 
-        return redirect()->route('pages.messages.show', $thread)
+        return redirect()->route($this->routes . 'show', $thread)
             ->with('success', 'Reply sent.');
     }
 

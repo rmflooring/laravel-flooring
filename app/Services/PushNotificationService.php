@@ -34,6 +34,11 @@ class PushNotificationService
             'help'        => 'A new lead comes in from the website.',
             'permissions' => ['view leads', 'manage leads'],
         ],
+        'messages' => [
+            'label'       => 'Messages to me',
+            'help'        => 'Someone sends you an internal message or replies in one of your conversations.',
+            'permissions' => null,
+        ],
         'rfm_assigned' => [
             'label'       => 'RFMs assigned to me',
             'help'        => 'A new or reassigned RFM where you are the estimator or installer.',
