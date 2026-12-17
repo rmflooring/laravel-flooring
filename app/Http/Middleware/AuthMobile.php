@@ -12,7 +12,8 @@ class AuthMobile
     public function handle(Request $request, Closure $next): Response
     {
         if (! Auth::guard('mobile')->check()) {
-            return redirect()->route('mobile.login');
+            // guest() remembers the page, so after logging in you land where you scanned
+            return redirect()->guest(route('mobile.login'));
         }
 
         return $next($request);

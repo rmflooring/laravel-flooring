@@ -96,6 +96,31 @@ class SampleCheckout extends Model
         return $this->belongsTo(User::class, 'checked_out_by');
     }
 
+    /**
+     * Check this line back in: stamp it returned and, if nothing else is still out,
+     * put its sample or set back to Active. No-op if it's already returned.
+     */
+    public function markReturned(?string $notes = null): bool
+    {
+        if ($this->returned_at) {
+            return false;
+        }
+
+        $this->update(['returned_at' => now(), 'return_notes' => $notes]);
+
+        $sample = $this->sample;
+        if ($sample && $sample->status === 'checked_out' && $sample->activeCheckouts()->doesntExist()) {
+            $sample->update(['status' => 'active']);
+        }
+
+        $set = $this->sampleSet;
+        if ($set && $set->status === 'checked_out' && $set->activeCheckout()->doesntExist()) {
+            $set->update(['status' => 'active']);
+        }
+
+        return true;
+    }
+
     // --- Accessors ---
 
     public function getIsReturnedAttribute(): bool

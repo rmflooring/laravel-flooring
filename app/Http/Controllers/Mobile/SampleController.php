@@ -231,4 +231,63 @@ class SampleController extends Controller
         return redirect()->route('mobile.samples.show', $sampleId)
             ->with('success', 'Sample checked out successfully.');
     }
+
+    // -----------------------------------------------------------------------
+    // CHECKOUT RETURN — opened from the QR code on the checkout receipt
+    // -----------------------------------------------------------------------
+
+    public function checkoutShow(string $checkoutNumber)
+    {
+        $items = SampleCheckout::where('checkout_number', $checkoutNumber)
+            ->with(['sample.productStyle.productLine', 'sampleSet.productLine', 'customer', 'user'])
+            ->orderBy('id')
+            ->get();
+
+        abort_if($items->isEmpty(), 404);
+
+        return view('mobile.samples.checkout-return', [
+            'checkoutNumber' => $checkoutNumber,
+            'items'          => $items,
+            'first'          => $items->first(),
+        ]);
+    }
+
+    public function checkoutReturn(Request $request, string $checkoutNumber)
+    {
+        $data = $request->validate([
+            'mode'         => ['required', 'in:all,selected'],
+            'items'        => ['array'],
+            'items.*'      => ['integer'],
+            'return_notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $open = SampleCheckout::where('checkout_number', $checkoutNumber)
+            ->whereNull('returned_at')
+            ->with(['sample', 'sampleSet'])
+            ->get();
+
+        abort_if(! SampleCheckout::where('checkout_number', $checkoutNumber)->exists(), 404);
+
+        $toReturn = $data['mode'] === 'all'
+            ? $open
+            : $open->whereIn('id', $data['items'] ?? []);
+
+        if ($toReturn->isEmpty()) {
+            return back()->with('error', $open->isEmpty()
+                ? 'Everything on this checkout has already been returned.'
+                : 'Tick the items being returned first.');
+        }
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($toReturn, $data) {
+            foreach ($toReturn as $line) {
+                $line->markReturned($data['return_notes'] ?? null);
+            }
+        });
+
+        $left = $open->count() - $toReturn->count();
+
+        return redirect()->route('mobile.samples.checkouts.show', $checkoutNumber)->with('success',
+            $toReturn->count() . ' ' . \Illuminate\Support\Str::plural('item', $toReturn->count()) . ' returned. '
+            . ($left ? "{$left} still out." : 'Everything on this checkout is back.'));
+    }
 }

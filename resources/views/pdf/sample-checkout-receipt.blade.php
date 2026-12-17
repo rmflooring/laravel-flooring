@@ -31,6 +31,11 @@
 
         .footer-note { margin-top: 24px; padding-top: 14px; border-top: 1px solid #ddd; font-size: 10.5px; color: #444; }
         .footer-note .ref { font-weight: bold; font-family: monospace; }
+
+        .return-qr { margin-top: 18px; display: table; width: 100%; }
+        .return-qr .qr { display: table-cell; width: 96px; vertical-align: middle; }
+        .return-qr .qr-text { display: table-cell; vertical-align: middle; padding-left: 12px; font-size: 10px; color: #555; }
+        .return-qr .qr-text strong { display: block; font-size: 11px; color: #1a1a1a; margin-bottom: 2px; }
     </style>
 </head>
 <body>
@@ -105,6 +110,16 @@
         Please bring this receipt (or reference # <span class="ref">{{ $checkoutNumber }}</span>) when returning samples,
         so staff can look up and check them back in quickly.
     </div>
+
+    @if (! empty($qrSvg))
+        <div class="return-qr">
+            <div class="qr"><img src="data:image/svg+xml;base64,{{ $qrSvg }}" width="88" height="88" alt="QR"></div>
+            <div class="qr-text">
+                <strong>Staff: scan to check these samples back in</strong>
+                Opens checkout <span class="ref">{{ $checkoutNumber }}</span> in the Floor Manager app.
+            </div>
+        </div>
+    @endif
 
 </body>
 </html>

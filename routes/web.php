@@ -2420,6 +2420,15 @@ Route::middleware(['auth.mobile'])->prefix('m')->name('mobile.')->group(function
         ->middleware('role_or_permission:admin|manage sample checkouts')
         ->name('samples.checkout.store');
 
+    // Opened from the QR code on a sample checkout receipt
+    Route::get('samples/checkouts/{checkoutNumber}', [\App\Http\Controllers\Mobile\SampleController::class, 'checkoutShow'])
+        ->middleware('role_or_permission:admin|manage sample checkouts')
+        ->name('samples.checkouts.show');
+
+    Route::post('samples/checkouts/{checkoutNumber}/return', [\App\Http\Controllers\Mobile\SampleController::class, 'checkoutReturn'])
+        ->middleware('role_or_permission:admin|manage sample checkouts')
+        ->name('samples.checkouts.return');
+
     Route::get('sample/{setId}/checkout-set', [\App\Http\Controllers\Mobile\SampleController::class, 'checkoutSet'])
         ->middleware('role_or_permission:admin|manage sample checkouts')
         ->name('sample-sets.checkout');

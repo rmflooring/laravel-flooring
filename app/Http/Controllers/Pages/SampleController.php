@@ -974,6 +974,8 @@ class SampleController extends Controller
             'first'          => $first,
             'logoDataUri'    => $logoDataUri,
             'companyName'    => $companyName,
+            // Staff scan this with a phone to open the checkout and return items
+            'qrSvg'          => base64_encode(QrCode::format('svg')->size(150)->margin(0)->generate(route('mobile.samples.checkouts.show', $checkoutNumber))),
         ])->setPaper('letter', 'portrait');
 
         return $pdf->stream("checkout-{$checkoutNumber}.pdf");
