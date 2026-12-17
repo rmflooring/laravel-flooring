@@ -65,12 +65,24 @@
         {{ session('success') }}
     </div>
 @endif
+@if (session('error'))
+    <div class="mb-4 p-4 text-red-800 bg-red-50 border border-red-200 rounded-lg">
+        {{ session('error') }}
+    </div>
+@endif
 
-                @php $isLocked = $estimate->status === 'approved'; @endphp
+                @php
+                    $isApprovedLocked = $estimate->status === 'approved';
+                    $isAdmin          = auth()->user()?->hasRole('admin');
+                    // Sent: the customer has it, so it's read-only unless an admin overrides
+                    $adminOverride    = $estimate->isSentLocked() && $isAdmin && request()->boolean('override');
+                    $isSentLocked     = $estimate->isSentLocked() && ! $adminOverride;
+                    $isLocked         = $isApprovedLocked || $isSentLocked;
+                @endphp
                 <div class="flex items-center gap-2">
 
                     {{-- Convert to Sale: only if approved AND not already converted --}}
-                    @if($isLocked && !$estimate->sale)
+                    @if($isApprovedLocked && !$estimate->sale)
                         <button type="button"
                             class="inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium text-white bg-green-600 rounded-lg hover:bg-green-700 focus:outline-none focus:ring-4 focus:ring-green-300"
                             onclick="if(confirm('Convert this approved estimate to a Sale? This will create a new Sale and copy rooms/items.')) document.getElementById('convert-to-sale-form').submit();">
@@ -79,15 +91,13 @@
                     @endif
 
                     {{-- Make Revision: only if approved --}}
-                    @if($isLocked)
-                        <form method="POST" action="{{ route('pages.estimates.make-revision', $estimate) }}">
-                            @csrf
-                            <button type="button"
-                                class="inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium text-white bg-amber-700 rounded-lg hover:bg-amber-800 focus:outline-none focus:ring-4 focus:ring-amber-300"
-                                onclick="if(confirm('Create a new editable revision of this estimate?')) this.closest('form').submit();">
-                                Make Revision
-                            </button>
-                        </form>
+                    @if($isLocked || $adminOverride)
+                        {{-- The form itself is below the estimate form (forms can't be nested) --}}
+                        <button type="button"
+                            class="inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium text-white bg-amber-700 rounded-lg hover:bg-amber-800 focus:outline-none focus:ring-4 focus:ring-amber-300"
+                            onclick="if(confirm('Create a new editable revision of this estimate?')) document.getElementById('make-revision-form').submit();">
+                            Make Revision
+                        </button>
                     @endif
 
                     {{-- Save: hidden when locked --}}
@@ -159,8 +169,59 @@
                 </div>
             </div>
 
-            {{-- Lock banner --}}
-            @if($isLocked)
+            {{-- Lock banners --}}
+            @if($isSentLocked)
+                <div class="mb-4 p-4 bg-blue-50 border border-blue-200 rounded-lg text-blue-900 text-sm">
+                    <div class="flex items-start gap-3">
+                        <svg class="w-5 h-5 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z"/>
+                        </svg>
+                        <div class="flex-1">
+                            <p>This estimate has been <strong>sent to the customer</strong>, so it's locked. To change it, use <strong>Make Revision</strong> to create an editable copy@if(! $isAdmin), or ask an admin@endif.</p>
+
+                            <div class="mt-3 flex flex-wrap items-end gap-2">
+                                <div>
+                                    <label for="sent_customer_po" class="block text-xs font-medium text-blue-900 mb-1">Customer PO</label>
+                                    <input type="text" id="sent_customer_po" name="customer_po" form="estimate-sent-status-form"
+                                           value="{{ $estimate->customer_po }}" placeholder="Optional"
+                                           class="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg p-2" style="width:180px">
+                                </div>
+                                <button type="submit" name="status" value="approved" form="estimate-sent-status-form"
+                                        onclick="return document.getElementById('sent_customer_po').value.trim() !== '' || confirm('No Customer PO number has been entered. Mark approved anyway?')"
+                                        class="px-4 py-2 text-sm font-medium text-white bg-green-600 rounded-lg hover:bg-green-700">
+                                    Mark Approved
+                                </button>
+                                <button type="submit" name="status" value="rejected" form="estimate-sent-status-form"
+                                        onclick="return confirm('Mark this estimate as rejected?')"
+                                        class="px-4 py-2 text-sm font-medium text-red-700 bg-white border border-red-300 rounded-lg hover:bg-red-50">
+                                    Mark Rejected
+                                </button>
+
+                                @if($isAdmin)
+                                    <a href="{{ route('pages.estimates.edit', ['estimate' => $estimate, 'override' => 1]) }}"
+                                       onclick="return confirm('Override the lock and edit this sent estimate? The customer still has the version that was sent, so resend it after saving if they need the changes.')"
+                                       class="ml-auto px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50">
+                                        Admin: override and edit
+                                    </a>
+                                @endif
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            @endif
+
+            @if($adminOverride)
+                <input type="hidden" name="admin_override" value="1">
+                <div class="mb-4 flex items-center gap-3 p-4 border rounded-lg text-sm" style="background:#fff7ed;border-color:#fdba74;color:#9a3412">
+                    <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"/>
+                    </svg>
+                    <span class="flex-1"><strong>Admin override:</strong> you're editing an estimate that was already sent. The customer still has the old version, so resend it after saving if they need the changes.</span>
+                    <a href="{{ route('pages.estimates.edit', $estimate) }}" class="font-medium underline">Cancel override</a>
+                </div>
+            @endif
+
+            @if($isApprovedLocked)
                 <div class="mb-4 flex items-center gap-3 p-4 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 text-sm">
                     <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z"/>
@@ -2359,6 +2420,17 @@
 </form>
 
 {{-- Convert to Sale hidden form --}}
+@if($isLocked || $adminOverride)
+<form id="make-revision-form" method="POST" action="{{ route('pages.estimates.make-revision', $estimate) }}" class="hidden">
+    @csrf
+</form>
+@endif
+@if($isSentLocked)
+<form id="estimate-sent-status-form" method="POST" action="{{ route('pages.estimates.sent-status', $estimate) }}" class="hidden">
+    @csrf
+</form>
+@endif
+
 <form id="convert-to-sale-form"
       method="POST"
       action="{{ route('pages.estimates.convert-to-sale', $estimate->id) }}"

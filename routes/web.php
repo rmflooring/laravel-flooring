@@ -1002,6 +1002,10 @@ Route::prefix('pages')
 			->middleware('permission:create estimates')
 			->name('estimates.update');
 		
+		Route::post('estimates/{estimate}/status', [EstimateController::class, 'updateSentStatus'])
+			->middleware('permission:create estimates')
+			->name('estimates.sent-status');
+
 		Route::post('estimates/{estimate}/make-revision', [EstimateController::class, 'makeRevision'])
 			->middleware('permission:create estimates')
 			->name('estimates.make-revision');

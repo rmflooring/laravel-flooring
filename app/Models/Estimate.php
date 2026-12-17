@@ -135,4 +135,14 @@ public function followUps(): HasMany
     return $this->hasMany(EstimateFollowUp::class)->orderBy('created_at');
 }
 
+
+    /**
+     * A sent estimate is what the customer has in hand, so it can't be changed in
+     * the editor: mark it approved or rejected, make a revision, or have an admin
+     * override the lock.
+     */
+    public function isSentLocked(): bool
+    {
+        return $this->status === 'sent';
+    }
 }

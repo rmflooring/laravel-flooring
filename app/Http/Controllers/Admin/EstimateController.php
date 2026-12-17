@@ -479,6 +479,17 @@ public function update(Request $request, Estimate $estimate)
         return back()->with('error', 'This estimate is approved and locked. Use "Make Revision" to create an editable copy.');
     }
 
+    // Sent = the customer has it. Only an admin, on purpose, may change it in place.
+    if ($estimate->isSentLocked()) {
+        if (! (auth()->user()?->hasRole('admin') && $request->boolean('admin_override'))) {
+            return redirect()->route('pages.estimates.edit', $estimate)
+                ->with('error', 'This estimate has been sent, so it is locked. Use "Make Revision" to change it, or ask an admin to override.');
+        }
+        \Illuminate\Support\Facades\Log::info('[Estimate] Admin override: sent estimate edited', [
+            'estimate_id' => $estimate->id, 'estimate_number' => $estimate->estimate_number, 'user_id' => auth()->id(),
+        ]);
+    }
+
     $data = $request->validate([
         'parent_customer_name' => ['nullable', 'string', 'max:255'],
         'pm_name'              => ['nullable', 'string', 'max:255'],
@@ -683,16 +694,7 @@ if ($taxGroupId) {
 
         // Auto-approve linked sale + opportunity when estimate is marked approved
         if ($data['status'] === 'approved') {
-            $linkedSale = \App\Models\Sale::where('source_estimate_id', $estimate->id)->first();
-            if ($linkedSale && ! in_array($linkedSale->status, ['approved', 'cancelled'])) {
-                $linkedSale->update(['status' => 'approved', 'updated_by' => auth()->id()]);
-            }
-
-            if ($estimate->opportunity_id) {
-                \App\Models\Opportunity::where('id', $estimate->opportunity_id)
-                    ->whereNotIn('status', ['Approved', 'Lost', 'Closed'])
-                    ->update(['status' => 'Approved', 'updated_by' => auth()->id()]);
-            }
+            $this->syncApproval($estimate);
         }
 
         // 2) Rooms + items
@@ -1138,6 +1140,50 @@ public function apiStyles(Request $request)
     // NOTE: adjust this route if your sales edit route name differs
     return redirect()->route('pages.sales.edit', $sale->id)
         ->with('success', 'Sale created from approved estimate.');
+}
+
+/** Auto-approve the linked sale and the job when an estimate is marked approved. */
+private function syncApproval(Estimate $estimate): void
+{
+    $linkedSale = \App\Models\Sale::where('source_estimate_id', $estimate->id)->first();
+    if ($linkedSale && ! in_array($linkedSale->status, ['approved', 'cancelled'])) {
+        $linkedSale->update(['status' => 'approved', 'updated_by' => auth()->id()]);
+    }
+
+    if ($estimate->opportunity_id) {
+        \App\Models\Opportunity::where('id', $estimate->opportunity_id)
+            ->whereNotIn('status', ['Approved', 'Lost', 'Closed'])
+            ->update(['status' => 'Approved', 'updated_by' => auth()->id()]);
+    }
+}
+
+/**
+ * The customer's answer on a sent (locked) estimate: Approved or Rejected,
+ * plus their PO number. Nothing else on the estimate changes.
+ */
+public function updateSentStatus(Request $request, Estimate $estimate)
+{
+    if (! $estimate->isSentLocked()) {
+        return back()->with('error', 'Only a sent estimate can be marked this way.');
+    }
+
+    $data = $request->validate([
+        'status'      => ['required', 'in:approved,rejected'],
+        'customer_po' => ['nullable', 'string', 'max:255'],
+    ]);
+
+    $estimate->update([
+        'status'      => $data['status'],
+        'customer_po' => array_key_exists('customer_po', $data) && $data['customer_po'] !== null ? $data['customer_po'] : $estimate->customer_po,
+        'updated_by'  => auth()->id(),
+    ]);
+
+    if ($data['status'] === 'approved') {
+        $this->syncApproval($estimate);
+    }
+
+    return redirect()->route('pages.estimates.edit', $estimate)
+        ->with('success', 'Estimate marked ' . ucfirst($data['status']) . '.');
 }
 
 public function makeRevision(Estimate $estimate)
