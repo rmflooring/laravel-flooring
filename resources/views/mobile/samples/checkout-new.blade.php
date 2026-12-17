@@ -88,7 +88,7 @@
                     </div>
                 </div>
                 <p x-show="customerId" x-cloak class="text-xs text-gray-500">Linked to an existing customer. <button type="button" class="text-blue-600 font-semibold" @click="customerId = ''">Unlink</button></p>
-                <input type="text" name="customer_name" x-model="name" placeholder="Name *" value="{{ old('customer_name') }}"
+                <input type="text" name="customer_name" x-model="name" placeholder="Name *" :required="type === 'customer'"
                        class="w-full rounded-xl border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-sm">
                 <input type="tel" name="customer_phone" x-model="phone" placeholder="Phone" value="{{ old('customer_phone') }}"
                        class="w-full rounded-xl border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-sm">
