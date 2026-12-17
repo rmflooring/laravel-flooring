@@ -27,6 +27,7 @@ class AgentAccessGate
         'attach_files' => ['Attach files and photos to jobs', 'create documents'],
         'add_notes' => ['Add notes and log calls or emails', 'view opportunities'],
         'start_estimates' => ['Start draft estimates', 'create estimates'],
+        'create_purchase_orders' => ['Create purchase orders (not sent to the vendor)', 'create purchase orders'],
     ];
 
     /** Tool name => the action(s) it needs, for both the Agent page and the email agent. */
@@ -45,6 +46,8 @@ class AgentAccessGate
         'add_note' => ['add_notes'],
         'search_estimate_catalog' => ['start_estimates'],
         'create_estimate' => ['start_estimates'],
+        'list_materials_to_order' => ['create_purchase_orders'],
+        'create_purchase_order' => ['create_purchase_orders'],
         // Email agent (create_opportunity there can also create the job site customer)
         'check_status' => ['look_up'],
         'attach_images' => ['attach_files'],

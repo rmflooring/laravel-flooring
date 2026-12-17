@@ -147,12 +147,7 @@ class PurchaseOrderController extends Controller
 
     public function createStock()
     {
-        $installerVendorIds = Installer::whereNotNull('vendor_id')->pluck('vendor_id');
-
-        $vendors = Vendor::where('status', 'active')
-            ->whereNotIn('id', $installerVendorIds)
-            ->orderBy('company_name')
-            ->get(['id', 'company_name', 'email', 'address', 'address2', 'city', 'province', 'postal_code']);
+        $vendors = $this->orderableVendors();
 
         $warehouseAddress = $this->warehouseAddress();
 
@@ -281,36 +276,58 @@ class PurchaseOrderController extends Controller
                 $effectiveQty = $item->order_qty !== null ? (float) $item->order_qty : (float) $item->quantity;
                 $remainingQtys[$item->id] = max(0, $effectiveQty - ($orderedQtys[$item->id] ?? 0));
 
-                // 1. Hard link via product_style.vendor_id (most specific)
-                $vendorId = $item->productStyle?->vendor_id;
-
-                // 2. Fallback: product_line.vendor_id
-                if (! $vendorId) $vendorId = $item->productLine?->vendor_id;
-
-                // 3. Fallback: look up product line by manufacturer + style name text
-                //    Handles items where product_line_id wasn't saved (typed manually or pre-migration)
-                if (! $vendorId && $item->manufacturer && $item->style) {
-                    $productLine = \App\Models\ProductLine::where('manufacturer', trim($item->manufacturer))
-                        ->where('name', trim($item->style))
-                        ->whereNotNull('vendor_id')
-                        ->first();
-                    $vendorId = $productLine?->vendor_id;
-                }
-
-                // 4. Fallback: match item manufacturer name against vendor company_name
-                //    Try exact match first, then "vendor name contains manufacturer" (e.g. "Shaw" in "Shaw Floors")
-                if (! $vendorId && $item->manufacturer) {
-                    $mfr   = trim($item->manufacturer);
-                    $match = $vendors->first(fn ($v) => strcasecmp(trim($v->company_name), $mfr) === 0)
-                          ?? $vendors->first(fn ($v) => stripos(trim($v->company_name), $mfr) !== false);
-                    $vendorId = $match?->id;
-                }
+                $vendorId = $this->suggestedVendorId($item, $vendors);
 
                 $itemVendorMap[$item->id] = $vendorId;
             }
         }
 
         return view('pages.purchase-orders.create', compact('sale', 'vendors', 'warehouseAddress', 'remainingQtys', 'itemVendorMap', 'materialKeys', 'itemInfo'));
+    }
+
+    /**
+     * The vendor a sale line is normally ordered from, or null. $vendors is the
+     * list offered on the PO form (active, not installers).
+     */
+    public function suggestedVendorId(\App\Models\SaleItem $item, $vendors): ?int
+    {
+        // 1. Hard link via product_style.vendor_id (most specific)
+        $vendorId = $item->productStyle?->vendor_id;
+
+        // 2. Fallback: product_line.vendor_id
+        if (! $vendorId) $vendorId = $item->productLine?->vendor_id;
+
+        // 3. Fallback: look up product line by manufacturer + style name text
+        //    Handles items where product_line_id wasn't saved (typed manually or pre-migration)
+        if (! $vendorId && $item->manufacturer && $item->style) {
+            $productLine = \App\Models\ProductLine::where('manufacturer', trim($item->manufacturer))
+                ->where('name', trim($item->style))
+                ->whereNotNull('vendor_id')
+                ->first();
+            $vendorId = $productLine?->vendor_id;
+        }
+
+        // 4. Fallback: match item manufacturer name against vendor company_name
+        //    Try exact match first, then "vendor name contains manufacturer" (e.g. "Shaw" in "Shaw Floors")
+        if (! $vendorId && $item->manufacturer) {
+            $mfr   = trim($item->manufacturer);
+            $match = $vendors->first(fn ($v) => strcasecmp(trim($v->company_name), $mfr) === 0)
+                  ?? $vendors->first(fn ($v) => stripos(trim($v->company_name), $mfr) !== false);
+            $vendorId = $match?->id;
+        }
+
+        return $vendorId ? (int) $vendorId : null;
+    }
+
+    /** Vendors material can be ordered from: active, and not an installer's vendor record. */
+    public function orderableVendors()
+    {
+        $installerVendorIds = Installer::whereNotNull('vendor_id')->pluck('vendor_id');
+
+        return Vendor::where('status', 'active')
+            ->whereNotIn('id', $installerVendorIds)
+            ->orderBy('company_name')
+            ->get(['id', 'company_name', 'email', 'address', 'address2', 'city', 'province', 'postal_code']);
     }
 
     // -------------------------------------------------------------------------
@@ -1408,7 +1425,7 @@ class PurchaseOrderController extends Controller
      *
      * @return array<int, float>  [sale_item_id => total_ordered_qty]
      */
-    private function orderedQtys(int $saleId, ?int $excludePurchaseOrderId = null): array
+    public function orderedQtys(int $saleId, ?int $excludePurchaseOrderId = null): array
     {
         return PurchaseOrderItem::query()
             ->whereHas('purchaseOrder', function ($q) use ($saleId, $excludePurchaseOrderId) {
@@ -1425,7 +1442,7 @@ class PurchaseOrderController extends Controller
             ->toArray();
     }
 
-    private function buildItemName(\App\Models\SaleItem $item): string
+    public function buildItemName(\App\Models\SaleItem $item): string
     {
         $parts = array_filter([
             $item->product_type,
@@ -1437,7 +1454,7 @@ class PurchaseOrderController extends Controller
         return implode(' — ', $parts) ?: 'Material Item';
     }
 
-    private function resolveDeliveryAddress(string $method, ?string $custom, ?Sale $sale): ?string
+    public function resolveDeliveryAddress(string $method, ?string $custom, ?Sale $sale): ?string
     {
         return match ($method) {
             'delivery_site'      => $sale?->job_address,
@@ -1491,7 +1508,7 @@ class PurchaseOrderController extends Controller
         ];
     }
 
-    private function syncCalendarCreate(PurchaseOrder $po): void
+    public function syncCalendarCreate(PurchaseOrder $po): void
     {
         try {
             $account = MicrosoftAccount::where('user_id', auth()->id())
@@ -1564,7 +1581,7 @@ class PurchaseOrderController extends Controller
         }
     }
 
-    private function cancelCalendarEvent(PurchaseOrder $po): void
+    public function cancelCalendarEvent(PurchaseOrder $po): void
     {
         if (empty($po->calendar_event_id)) {
             return;

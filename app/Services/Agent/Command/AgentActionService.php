@@ -34,6 +34,8 @@ use Illuminate\Support\Facades\DB;
  *   - a note: deleted, unless someone has edited it since.
  *   - a started estimate: deleted (rooms and lines too) while it's still the untouched
  *     draft the agent made: nobody has saved it, sent it, revised it or made a sale from it.
+ *   - a purchase order: deleted (with its lines and pickup calendar event) while it's still
+ *     Pending, unsent and untouched: nobody has edited, sent, received or billed it.
  *   Both are hard deletes, so undoing them doesn't then block undoing the job they were on.
  * Only the person whose chat did it can undo it.
  */
@@ -163,6 +165,22 @@ class AgentActionService
 
                 return $this->editedSince($estimate, $action->after) ? 'Someone has worked on that estimate since, so it stays.' : null;
 
+            case 'create_purchase_order':
+                $po = \App\Models\PurchaseOrder::find($action->subject_id);
+                if (! $po) {
+                    return 'That purchase order no longer exists.';
+                }
+                if ($po->status !== 'pending' || $po->sent_at) {
+                    return 'That purchase order has been sent or ordered.';
+                }
+                foreach (['inventory_receipts' => 'received against', 'bills' => 'billed', 'inventory_returns' => 'returned against', 'purchase_order_documents' => 'given documents'] as $table => $what) {
+                    if (DB::table($table)->where('purchase_order_id', $po->id)->exists()) {
+                        return "That purchase order has been {$what}.";
+                    }
+                }
+
+                return $this->editedSince($po, $action->after) ? 'Someone has edited that purchase order since, so it stays.' : null;
+
             case 'add_note':
                 $note = OpportunityNote::find($action->subject_id);
                 if (! $note) {
@@ -195,6 +213,7 @@ class AgentActionService
                 'attach_files' => $this->detachFiles($action),
                 'add_note' => $this->deleteNote($action->subject_id),
                 'create_estimate' => $this->deleteEstimate($action->subject_id),
+                'create_purchase_order' => $this->deletePurchaseOrder($action->subject_id),
             };
 
             $action->update(['undone_at' => now(), 'undone_by' => $user->id]);
@@ -284,6 +303,15 @@ class AgentActionService
         $estimate->delete();
 
         return "Estimate {$estimate->estimate_number} deleted.";
+    }
+
+    private function deletePurchaseOrder(int $id): string
+    {
+        $po = \App\Models\PurchaseOrder::findOrFail($id);
+        app(\App\Http\Controllers\Pages\PurchaseOrderController::class)->cancelCalendarEvent($po);
+        $po->forceDelete(); // lines go with it (cascade)
+
+        return "Purchase order {$po->po_number} deleted.";
     }
 
     private function deleteNote(int $id): string

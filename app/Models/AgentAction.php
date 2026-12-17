@@ -40,6 +40,7 @@ class AgentAction extends Model
             'attach_files' => 'Attached files',
             'add_note' => 'Added note',
             'create_estimate' => 'Started estimate',
+            'create_purchase_order' => 'Created purchase order',
             default => $this->action,
         };
     }

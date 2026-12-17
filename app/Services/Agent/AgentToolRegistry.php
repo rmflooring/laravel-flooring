@@ -696,6 +696,52 @@ class AgentToolRegistry
                 ],
             ],
             [
+                'name' => 'list_materials_to_order',
+                'description' => 'List the material lines still to be ordered on a sale (or on every sale of a job): '
+                    . 'sale_item_id, room, material, quantity still to order, and the vendor it is usually ordered from. '
+                    . 'Also says whether the sale is approved so material can be ordered. Use before create_purchase_order.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'sale_id' => ['type' => 'integer'],
+                        'opportunity_id' => ['type' => 'integer', 'description' => 'Instead of sale_id: all of the job\'s sales.'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'create_purchase_order',
+                'description' => 'Create a purchase order on an approved sale for ONE vendor, with the lines the user asked to '
+                    . 'order. Item names, costs and the delivery address are filled in from the sale. The PO is saved '
+                    . 'as Pending and is NOT sent to the vendor; someone reviews and sends it in Floor Manager. For a '
+                    . 'pickup with a day and time, it goes on the warehouse calendar.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'sale_id' => ['type' => 'integer'],
+                        'vendor' => ['type' => 'string', 'description' => 'Vendor name or id, e.g. the usual_vendor from list_materials_to_order.'],
+                        'items' => [
+                            'type' => 'array',
+                            'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'sale_item_id' => ['type' => 'integer'],
+                                    'quantity' => ['type' => 'number', 'description' => 'Only if the user gave a quantity; otherwise all that is still to order.'],
+                                ],
+                                'required' => ['sale_item_id'],
+                            ],
+                        ],
+                        'fulfillment_method' => ['type' => 'string', 'enum' => ['delivery_site', 'delivery_warehouse', 'delivery_custom', 'pickup'],
+                            'description' => 'Delivered to the job site, to our warehouse, to another address, or picked up.'],
+                        'delivery_address' => ['type' => 'string', 'description' => 'Only for delivery_custom.'],
+                        'expected_delivery_date' => ['type' => 'string', 'description' => 'YYYY-MM-DD, only if the user gave one.'],
+                        'pickup_date' => ['type' => 'string', 'description' => 'YYYY-MM-DD, for pickup if given.'],
+                        'pickup_time' => ['type' => 'string', 'description' => 'HH:MM 24h, for pickup if given.'],
+                        'special_instructions' => ['type' => 'string', 'description' => 'Notes for the vendor, only if the user gave some.'],
+                    ],
+                    'required' => ['sale_id', 'vendor', 'items', 'fulfillment_method'],
+                ],
+            ],
+            [
                 'name' => 'undo_action',
                 'description' => 'Undo something you created, booked or changed earlier in this chat, by its action id (listed '
                     . 'in your instructions under "Changes made in this chat"). Refused once something else depends '

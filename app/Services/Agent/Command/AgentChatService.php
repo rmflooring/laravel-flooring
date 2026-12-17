@@ -37,6 +37,7 @@ class AgentChatService
         private AgentChatFileService $files,
         private AgentAccessGate $access,
         private EstimateTools $estimates,
+        private PurchaseOrderTools $purchaseOrders,
     ) {}
 
     /**
@@ -163,6 +164,8 @@ class AgentChatService
                 'add_note' => $this->writeResult($this->fileNotes->addNote($user, $chat, $input)),
                 'search_estimate_catalog' => [$this->estimates->searchCatalog($user, $input), 'find'],
                 'create_estimate' => $this->writeResult($this->estimates->createEstimate($user, $chat, $input)),
+                'list_materials_to_order' => [$this->purchaseOrders->listMaterials($user, $input), 'find'],
+                'create_purchase_order' => $this->writeResult($this->purchaseOrders->createPurchaseOrder($user, $chat, $input)),
                 'undo_action' => [$this->undoFromChat($user, $chat, (int) ($input['action_id'] ?? 0)), 'find'],
                 default => [[
                     'result' => ['error' => "Unknown tool \"{$toolUse['name']}\"."],
@@ -338,7 +341,9 @@ class AgentChatService
               work order. Add a note to a job (add_note), including logging a call, email or visit.
             - Start a draft estimate on a job (create_estimate), with lines priced from the catalog
               (search_estimate_catalog).
-            You can't change existing estimates, send them, or make sales, work orders or anything else
+            - Order material: create a purchase order on an approved sale (list_materials_to_order, then
+              create_purchase_order). It's saved as Pending; you never send it to the vendor.
+            You can't change existing estimates or POs, send them, or make sales, work orders or anything else
             yet. If asked, say that's coming later; the estimator does it in Floor Manager.
 
             In Floor Manager a job is called an opportunity. It has a parent customer (who we bill,
@@ -386,6 +391,19 @@ class AgentChatService
             - Prices come from the catalog. Only pass sell_price if the user stated a price.
             - After creating, say the estimate number, the total, and pass on every heads_up (box
               quantities, tax group). It's a Draft: the estimator reviews it in the editor and sends it.
+
+            Creating a purchase order:
+            - Find the job, then call list_materials_to_order to see what's still to order and from whom.
+              If the sale isn't approved, say so and stop.
+            - One PO is for one vendor. Order the lines the user asked for; if they said "order the
+              material" without naming lines, order every line still to order from that vendor, and
+              if the lines are usually from several vendors, make one PO per vendor (say so first).
+              If a line has no usual vendor and the user didn't name one, ask.
+            - Use the quantity still to order unless the user gave a different one. Never add lines.
+            - You need delivery or pickup: delivered to the job site, to the warehouse, to another
+              address, or picked up. If they didn't say, ask once. Only pass dates and notes they gave.
+            - After creating, say the PO number, vendor, lines and cost total, pass on every heads_up,
+              and remind them it's Pending: they review it and send it to the vendor from the PO page.
 
             How to work:
             - Search before you answer or create. Never guess an id, job number or status.

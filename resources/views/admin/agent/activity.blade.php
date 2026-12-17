@@ -10,6 +10,7 @@
         'request_clarification' => 'Asked a question', 'no_actionable_intent' => 'Nothing to do',
         'search_knowledge_base' => 'Searched knowledge base',
         'search_estimate_catalog' => 'Searched price catalog', 'create_estimate' => 'Started estimate',
+        'list_materials_to_order' => 'Checked materials to order', 'create_purchase_order' => 'Created purchase order',
     ];
     $money = fn ($v) => '$' . number_format($v, $v < 10 ? 2 : 0);
     $input = 'bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white';
