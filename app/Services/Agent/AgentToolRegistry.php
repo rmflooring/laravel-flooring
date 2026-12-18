@@ -742,6 +742,35 @@ class AgentToolRegistry
                 ],
             ],
             [
+                'name' => 'describe_data',
+                'description' => 'See what business data you can query with run_query. With no tables: the list of tables '
+                    . 'and what each holds. With tables: their columns, types, what each id column links to, and the '
+                    . 'values short code columns take (status, item_type, unit...). Call this before writing a query '
+                    . 'on tables you haven\'t looked at in this chat.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'tables' => ['type' => 'array', 'items' => ['type' => 'string'], 'description' => 'Up to 8 table names. Omit for the list.'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'run_query',
+                'description' => 'Run one read-only SQL SELECT (MariaDB) against the Floor Manager database to answer a '
+                    . 'question the other tools can\'t: which jobs used a product, how much of something we sold, totals '
+                    . 'by month or salesperson, counts, comparisons. Only the tables describe_data lists. No comments, '
+                    . 'variables or semicolons. Returns up to 200 rows; aggregate in SQL (COUNT, SUM, GROUP BY) rather '
+                    . 'than pulling raw rows.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'sql' => ['type' => 'string', 'description' => 'One SELECT or WITH ... SELECT statement.'],
+                        'purpose' => ['type' => 'string', 'description' => 'A few words on what this query answers, for the log.'],
+                    ],
+                    'required' => ['sql', 'purpose'],
+                ],
+            ],
+            [
                 'name' => 'undo_action',
                 'description' => 'Undo something you created, booked or changed earlier in this chat, by its action id (listed '
                     . 'in your instructions under "Changes made in this chat"). Refused once something else depends '

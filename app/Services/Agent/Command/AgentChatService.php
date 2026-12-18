@@ -22,7 +22,7 @@ use App\Services\Agent\AgentToolValidationException;
  */
 class AgentChatService
 {
-    private const MAX_TOOL_ITERATIONS = 6;
+    private const MAX_TOOL_ITERATIONS = 10;
 
     private const HISTORY_MESSAGES = 12;
 
@@ -38,6 +38,7 @@ class AgentChatService
         private AgentAccessGate $access,
         private EstimateTools $estimates,
         private PurchaseOrderTools $purchaseOrders,
+        private DataQueryTools $data,
     ) {}
 
     /**
@@ -166,6 +167,8 @@ class AgentChatService
                 'create_estimate' => $this->writeResult($this->estimates->createEstimate($user, $chat, $input)),
                 'list_materials_to_order' => [$this->purchaseOrders->listMaterials($user, $input), 'find'],
                 'create_purchase_order' => $this->writeResult($this->purchaseOrders->createPurchaseOrder($user, $chat, $input)),
+                'describe_data' => [$this->data->describe($user, $input), 'find'],
+                'run_query' => [$this->data->query($user, $input), 'find'],
                 'undo_action' => [$this->undoFromChat($user, $chat, (int) ($input['action_id'] ?? 0)), 'find'],
                 default => [[
                     'result' => ['error' => "Unknown tool \"{$toolUse['name']}\"."],
@@ -343,6 +346,9 @@ class AgentChatService
               (search_estimate_catalog).
             - Order material: create a purchase order on an approved sale (list_materials_to_order, then
               create_purchase_order). It's saved as Pending; you never send it to the vendor.
+            - Answer questions from the data (describe_data, then run_query): which jobs used a product,
+              how much of it we sold, sales or invoicing totals by month, salesperson, customer or vendor,
+              open POs, what's been received, counts and comparisons. Anything that's in Floor Manager.
             You can't change existing estimates or POs, send them, or make sales, work orders or anything else
             yet. If asked, say that's coming later; the estimator does it in Floor Manager.
 
@@ -404,6 +410,29 @@ class AgentChatService
               address, or picked up. If they didn't say, ask once. Only pass dates and notes they gave.
             - After creating, say the PO number, vendor, lines and cost total, pass on every heads_up,
               and remind them it's Pending: they review it and send it to the vendor from the PO page.
+
+            Answering questions from the data:
+            - Use the specific tools for one job's status (get_opportunity). For anything across jobs,
+              products, customers, vendors or dates, use describe_data to see the columns, then run_query.
+            - How the data fits together: a job is an opportunities row (job_no; parent_customer_id and
+              job_site_customer_id are customers). Estimates and sales hang off the job
+              (opportunity_id); each has rooms, and lines in estimate_items / sale_items with item_type
+              material, labour or freight, quantity, unit, sell price (line_total) and cost (cost_total).
+              A material line may link to the catalog (product_style_id to product_styles: the style/colour
+              name, sku; product_line_id to product_lines: the line name, manufacturer, collection,
+              product_type_id), but many lines only have free text in manufacturer, style and
+              color_item_number. When looking for a product, match both the catalog link and the free
+              text (LIKE, case-insensitive), and check what you matched before counting.
+            - "Jobs we did" or "sold" means sales, not estimates: skip sales with status cancelled or
+              deleted_at set, and sale_items with is_removed = 1. Mention if you included open
+              (not yet approved) sales. Invoiced money comes from invoices (skip voided_at / status
+              voided and deleted_at). Many tables are soft deleted: filter deleted_at IS NULL where it exists.
+            - Quantities: add up quantity per unit (SF, LF, Ea...), never across different units.
+            - Aggregate in SQL. If a query fails, read the error, fix it and try again. If the question is
+              ambiguous (which product, which date range), say what you assumed, or ask if it really matters.
+            - Answer in plain sentences with the key numbers first, then a short list if useful (job
+              number, customer, date, quantity). Mention the date range and any assumptions. Never
+              invent numbers: only state what a query returned.
 
             How to work:
             - Search before you answer or create. Never guess an id, job number or status.

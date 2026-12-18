@@ -447,6 +447,18 @@ immediately (no confirm step); every one is logged in `agent_actions` and its ca
 - Undo deletes the estimate, rooms and lines while it's the untouched draft (status, grand_total and
   updated_at unchanged; no sale, revision or follow-up).
 
+## Agent page — answer questions from the data (2026-12-18)
+
+`describe_data` + `run_query` (`app/Services/Agent/Command/DataQueryTools.php`) let the agent write its own read-only SQL for questions no specific tool covers ("which jobs used product X", "how much did we sell", "top customers this year"). Agent page only, not the email agent. Gated by agent action `ask_data` (seeded from the `view reports` permission: Manager on, everyone else off; admin always). `MAX_TOOL_ITERATIONS` went from 6 to 10 because a data question takes several calls (describe, query, fix, query again).
+
+Safety layers, all in `DataQueryTools`:
+- **Table allowlist** (`TABLES`, also the descriptions the agent sees). Any other table that exists in the DB is refused when named: logins/sessions/tokens, `sample_checkout_cards*` (card data), staff `messages*`, `audits`, `app_settings`, `agent_*`, `qbo_*`/`microsoft_*`, etc. A SELECT can't reach a table without naming it.
+- **Secret columns** (`SECRET_COLUMN` regex: password, tokens, encrypted, SIN, DOB, emergency contact) are refused by name and dropped from `SELECT *` results. `TABLE_HIDDEN_COLUMNS` hides employees' HR fields (home address, notes) whenever `employees` is named, and `*` isn't allowed with `employees`/`users`.
+- **One plain SELECT/WITH**: no `;`, comments, `@` variables, INTO/OUTFILE, locking, sleep/file/lock functions, other schemas (`information_schema`, `mysql`, other DB names — on dev the DB user can read live's `fm_laravel`). Words inside string literals are ignored.
+- **Runs on its own connection (`agent_readonly`, cloned at runtime) inside `START TRANSACTION READ ONLY`** with `SET STATEMENT max_statement_time=15`, so a write that slipped past the checks still fails. 200 rows max returned, cells cut at 300 chars. Every query is logged (`[Agent] data query`) as well as in `agent_tool_calls`.
+
+The system prompt has a "how the data fits together" section (sales vs estimates, catalog link vs free-text product columns on lines, cancelled/removed/soft-deleted rows, never sum across units).
+
 ## Knowledge Assistant points to the Agent page (2026-12-15)
 
 `RunKnowledgeChatQuery` appends `AGENT_PAGE_PROMPT` for users who can open the Agent page (admin or
