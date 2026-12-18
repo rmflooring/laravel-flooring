@@ -148,10 +148,11 @@
                                 </div>
                             @endif
 
-                            @if ($purchaseOrder->special_instructions)
+                            {{-- Special instructions are rich text (Quill editor), shown formatted like on the PO page --}}
+                            @if (trim(strip_tags($purchaseOrder->special_instructions ?? '')))
                                 <div class="flex items-start gap-3">
                                     <span class="w-32 text-sm text-gray-500 dark:text-gray-400 shrink-0">Instructions</span>
-                                    <span class="text-sm text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-700 rounded px-2 py-1 whitespace-pre-line">{{ $purchaseOrder->special_instructions }}</span>
+                                    <div class="text-sm text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-700 rounded px-2 py-1 rich-text-content">{!! $purchaseOrder->special_instructions !!}</div>
                                 </div>
                             @endif
 
