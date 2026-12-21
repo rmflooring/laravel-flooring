@@ -19,7 +19,7 @@ class SmsController extends Controller
     {
         $tab = in_array($request->input('tab'), ['unread', 'archived'], true) ? $request->input('tab') : 'inbox';
 
-        $query = SmsConversation::with(['customer', 'latestMessage'])->orderByDesc('last_message_at');
+        $query = SmsConversation::with(['customer', 'installer', 'projectManager', 'latestMessage'])->orderByDesc('last_message_at');
 
         match ($tab) {
             'archived' => $query->archived(),

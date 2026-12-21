@@ -82,7 +82,7 @@ class SmsPortalSender
             ['status' => 'active', 'channel' => $channel, 'customer_id' => $customer?->id]
         );
 
-        if ($customer && ! $conversation->customer_id) {
+        if ($customer && $conversation->isUnknown()) {
             $conversation->update(['customer_id' => $customer->id]);
         }
 

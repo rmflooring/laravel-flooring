@@ -4,8 +4,10 @@ namespace App\Http\Controllers\Pages;
 
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
+use App\Models\Installer;
 use App\Models\Opportunity;
 use App\Models\OpportunityNote;
+use App\Models\ProjectManager;
 use App\Models\SmsConversation;
 use App\Models\SmsLog;
 use App\Models\SmsMessage;
@@ -31,7 +33,7 @@ class SmsPortalController extends Controller
             return view('pages.sms.index', compact('failures', 'totalUnread', 'archivedCount', 'errorCount', 'view'));
         }
 
-        $query = SmsConversation::with(['customer', 'messages' => function ($q) {
+        $query = SmsConversation::with(['customer', 'installer', 'projectManager', 'messages' => function ($q) {
             $q->latest()->limit(1);
         }])->orderByDesc('last_message_at');
 
@@ -53,7 +55,7 @@ class SmsPortalController extends Controller
 
     public function show(SmsConversation $conversation)
     {
-        $conversation->load(['customer', 'opportunity.parentCustomer', 'messages.sentBy']);
+        $conversation->load(['customer', 'opportunity.parentCustomer', 'installer', 'projectManager.customer', 'messages.sentBy']);
 
         // Mark all unread inbound messages as read
         $conversation->messages()
@@ -187,12 +189,88 @@ class SmsPortalController extends Controller
             ->first();
 
         $conversation->update([
-            'customer_id'    => $customer->id,
-            'opportunity_id' => $opportunity?->id,
+            'customer_id'        => $customer->id,
+            'opportunity_id'     => $opportunity?->id,
+            'installer_id'       => null,
+            'project_manager_id' => null,
         ]);
 
         return redirect()->route('pages.sms.show', $conversation)
             ->with('success', 'Conversation linked to ' . $customer->name . '.');
+    }
+
+    public function searchInstallers(Request $request)
+    {
+        $q = trim((string) $request->input('q', ''));
+
+        return response()->json(Installer::query()
+            ->when($q !== '', fn ($query) => $query->where(fn ($w) => $w
+                ->where('company_name', 'like', "%{$q}%")
+                ->orWhere('contact_name', 'like', "%{$q}%")
+                ->orWhere('phone', 'like', "%{$q}%")
+                ->orWhere('mobile', 'like', "%{$q}%")))
+            ->orderBy('company_name')
+            ->limit(20)
+            ->get(['id', 'company_name', 'contact_name', 'phone', 'mobile', 'status'])
+            ->map(fn ($i) => [
+                'id'    => $i->id,
+                'label' => trim(($i->company_name ?: $i->contact_name)
+                    . ($i->company_name && $i->contact_name ? " ({$i->contact_name})" : '')
+                    . ($i->status && $i->status !== 'active' ? " — {$i->status}" : '')),
+                'phone' => $i->mobile ?: $i->phone,
+            ]));
+    }
+
+    public function searchProjectManagers(Request $request)
+    {
+        $q = trim((string) $request->input('q', ''));
+
+        return response()->json(ProjectManager::with('customer:id,name,company_name')
+            ->when($q !== '', fn ($query) => $query->where(fn ($w) => $w
+                ->where('name', 'like', "%{$q}%")
+                ->orWhere('phone', 'like', "%{$q}%")
+                ->orWhere('mobile', 'like', "%{$q}%")
+                ->orWhereHas('customer', fn ($c) => $c->where('company_name', 'like', "%{$q}%")->orWhere('name', 'like', "%{$q}%"))))
+            ->orderBy('name')
+            ->limit(20)
+            ->get(['id', 'customer_id', 'name', 'phone', 'mobile'])
+            ->map(fn ($pm) => [
+                'id'    => $pm->id,
+                'label' => $pm->name . ($pm->customer ? ' — ' . ($pm->customer->company_name ?: $pm->customer->name) : ''),
+                'phone' => $pm->mobile ?: $pm->phone,
+            ]));
+    }
+
+    public function linkInstaller(Request $request, SmsConversation $conversation)
+    {
+        $validated = $request->validate(['installer_id' => 'required|exists:installers,id']);
+        $installer = Installer::find($validated['installer_id']);
+
+        $conversation->update([
+            'installer_id'       => $installer->id,
+            'project_manager_id' => null,
+            'customer_id'        => null,
+            'opportunity_id'     => null,
+        ]);
+
+        return redirect()->route('pages.sms.show', $conversation)
+            ->with('success', 'Conversation linked to installer ' . ($installer->company_name ?: $installer->contact_name) . '.');
+    }
+
+    public function linkProjectManager(Request $request, SmsConversation $conversation)
+    {
+        $validated = $request->validate(['project_manager_id' => 'required|exists:project_managers,id']);
+        $pm = ProjectManager::find($validated['project_manager_id']);
+
+        $conversation->update([
+            'project_manager_id' => $pm->id,
+            'installer_id'       => null,
+            'customer_id'        => null,
+            'opportunity_id'     => null,
+        ]);
+
+        return redirect()->route('pages.sms.show', $conversation)
+            ->with('success', 'Conversation linked to PM ' . $pm->name . '.');
     }
 
     public function createOpportunity(Request $request, SmsConversation $conversation)

@@ -2205,6 +2205,14 @@ Route::post('calendar/events/{event}/move', [CalendarEventController::class, 'mo
             ->name('reply');
         Route::post('/{conversation}/link-customer', [\App\Http\Controllers\Pages\SmsPortalController::class, 'linkCustomer'])
             ->name('link-customer');
+        Route::get('/api/installers', [\App\Http\Controllers\Pages\SmsPortalController::class, 'searchInstallers'])
+            ->name('api.installers');
+        Route::get('/api/project-managers', [\App\Http\Controllers\Pages\SmsPortalController::class, 'searchProjectManagers'])
+            ->name('api.project-managers');
+        Route::post('/{conversation}/link-installer', [\App\Http\Controllers\Pages\SmsPortalController::class, 'linkInstaller'])
+            ->name('link-installer');
+        Route::post('/{conversation}/link-project-manager', [\App\Http\Controllers\Pages\SmsPortalController::class, 'linkProjectManager'])
+            ->name('link-project-manager');
         Route::post('/{conversation}/create-opportunity', [\App\Http\Controllers\Pages\SmsPortalController::class, 'createOpportunity'])
             ->name('create-opportunity');
         Route::post('/{conversation}/archive', [\App\Http\Controllers\Pages\SmsPortalController::class, 'archive'])

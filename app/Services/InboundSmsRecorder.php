@@ -127,7 +127,7 @@ class InboundSmsRecorder
             $conversation->update(['last_message_at' => $receivedAt]);
         }
 
-        if ($conversation->customer_id === null) {
+        if ($conversation->isUnknown()) {
             $last10 = $this->last10Digits($rawPhone);
 
             if ($last10) {
@@ -155,9 +155,22 @@ class InboundSmsRecorder
                         'customer_id'    => $customer->id,
                         'opportunity_id' => $opportunity?->id,
                     ]);
+                } else {
+                    // Not a customer: maybe one of our installers or a customer's project manager
+                    $matches = function ($q) use ($last10) {
+                        $q->whereRaw("REPLACE(REPLACE(REPLACE(phone, '-', ''), ' ', ''), '+', '') LIKE ?", ["%{$last10}"])
+                          ->orWhereRaw("REPLACE(REPLACE(REPLACE(mobile, '-', ''), ' ', ''), '+', '') LIKE ?", ["%{$last10}"]);
+                    };
+                    if ($installer = \App\Models\Installer::where($matches)->first()) {
+                        $conversation->update(['installer_id' => $installer->id]);
+                        Log::info('[Inbound SMS] Linked to installer', ['channel' => $channel, 'installer_id' => $installer->id]);
+                    } elseif ($pm = \App\Models\ProjectManager::where($matches)->first()) {
+                        $conversation->update(['project_manager_id' => $pm->id]);
+                        Log::info('[Inbound SMS] Linked to project manager', ['channel' => $channel, 'project_manager_id' => $pm->id]);
+                    }
                 }
             }
-        } elseif ($conversation->opportunity_id === null) {
+        } elseif ($conversation->customer_id !== null && $conversation->opportunity_id === null) {
             $opportunity = Opportunity::where(function ($q) use ($conversation) {
                     $q->where('parent_customer_id', $conversation->customer_id)
                       ->orWhere('job_site_customer_id', $conversation->customer_id);

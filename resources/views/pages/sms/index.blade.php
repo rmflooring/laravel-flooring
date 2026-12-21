@@ -145,7 +145,7 @@
                             $isUnknown = $conversation->isUnknown();
                             $initials  = $isUnknown
                                 ? '?'
-                                : strtoupper(substr($conversation->customer->name ?? '?', 0, 1));
+                                : strtoupper(mb_substr($conversation->displayName(), 0, 1));
                         @endphp
                         <li class="group relative">
                             <a href="{{ route('pages.sms.show', $conversation) }}"
@@ -184,6 +184,11 @@
                                             <span class="inline-flex items-center rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-medium text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300">
                                                 Unknown
                                             </span>
+                                        @endif
+                                        @if ($conversation->contactLabel() === 'Installer')
+                                            <span class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium" style="background:#ffedd5;color:#9a3412;">Installer</span>
+                                        @elseif ($conversation->contactLabel() === 'PM')
+                                            <span class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium" style="background:#ede9fe;color:#5b21b6;">PM</span>
                                         @endif
                                         <span class="text-xs text-gray-400 dark:text-gray-500">{{ $conversation->phone }}</span>
                                         @if ($conversation->opportunity)

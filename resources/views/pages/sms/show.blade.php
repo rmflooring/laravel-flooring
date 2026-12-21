@@ -14,7 +14,24 @@
             this.selectedCustomer = c;
             this.customerResults = [];
             this.customerSearch = c.label;
-        }
+        },
+        contactMode: null,
+        contactSearch: '',
+        contactResults: [],
+        selectedContact: null,
+        openContact(mode) {
+            this.contactMode = mode;
+            this.contactSearch = '';
+            this.selectedContact = null;
+            this.searchContacts();
+        },
+        closeContact() { this.contactMode = null; this.contactResults = []; this.selectedContact = null; },
+        async searchContacts() {
+            const url = this.contactMode === 'installer' ? '{{ route('pages.sms.api.installers') }}' : '{{ route('pages.sms.api.project-managers') }}';
+            const res = await fetch(url + '?q=' + encodeURIComponent(this.contactSearch), { headers: { 'Accept': 'application/json' } });
+            this.contactResults = await res.json();
+        },
+        selectContact(c) { this.selectedContact = c; this.contactResults = []; this.contactSearch = c.label; }
     }">
 
         {{-- Header --}}
@@ -45,6 +62,23 @@
                             {{ $conversation->opportunity->job_no }}
                         </a>
                     @endif
+                    @if ($conversation->installer)
+                        &middot;
+                        @can('view installers')
+                            <a href="{{ route('admin.installers.show', $conversation->installer) }}" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium" style="background:#ffedd5;color:#9a3412;">Installer &rarr;</a>
+                        @else
+                            <span class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium" style="background:#ffedd5;color:#9a3412;">Installer</span>
+                        @endcan
+                    @endif
+                    @if ($conversation->projectManager)
+                        &middot;
+                        @php $pmCompany = $conversation->projectManager->customer; @endphp
+                        @can('view project managers')
+                            <a href="{{ route('admin.project_managers.show', $conversation->projectManager) }}" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium" style="background:#ede9fe;color:#5b21b6;">PM{{ $pmCompany ? ' · ' . ($pmCompany->company_name ?: $pmCompany->name) : '' }} &rarr;</a>
+                        @else
+                            <span class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium" style="background:#ede9fe;color:#5b21b6;">PM{{ $pmCompany ? ' · ' . ($pmCompany->company_name ?: $pmCompany->name) : '' }}</span>
+                        @endcan
+                    @endif
                 </p>
             </div>
             <div class="flex items-center gap-2 flex-shrink-0">
@@ -55,6 +89,12 @@
                             <path stroke-linecap="round" stroke-linejoin="round" d="M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244"/>
                         </svg>
                         Link to Customer
+                    </button>
+                    <button @click="openContact('installer')" class="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-600">
+                        Link to Installer
+                    </button>
+                    <button @click="openContact('pm')" class="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-600">
+                        Link to PM
                     </button>
                     <button @click="showCreateModal = true"
                             class="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700">
@@ -111,7 +151,7 @@
                 <svg class="h-4 w-4 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"/>
                 </svg>
-                Unknown number — link this conversation to an existing customer or create a new opportunity.
+                Unknown number — link this conversation to a customer, installer or PM, or create a new opportunity.
             </div>
         @endif
 
@@ -124,7 +164,7 @@
                     <div class="flex {{ $isOutbound ? 'justify-end' : 'justify-start' }} gap-3">
                         @if (! $isOutbound)
                             <div class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-gray-200 text-xs font-semibold text-gray-600 dark:bg-gray-600 dark:text-gray-300">
-                                {{ $conversation->isUnknown() ? '?' : strtoupper(substr($conversation->customer->name ?? '?', 0, 1)) }}
+                                {{ $conversation->isUnknown() ? '?' : strtoupper(mb_substr($conversation->displayName(), 0, 1)) }}
                             </div>
                         @endif
                         <div class="max-w-lg">
@@ -246,6 +286,54 @@
                         <button type="submit" :disabled="!selectedCustomer"
                                 class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed">
                             Link Customer
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        {{-- Link to Installer / PM Modal --}}
+        <div x-show="contactMode" x-cloak
+             class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+             @keydown.escape.window="closeContact()">
+            <div class="bg-white dark:bg-gray-800 rounded-lg shadow-xl w-full max-w-md" @click.stop>
+                <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+                    <h3 class="text-base font-semibold text-gray-900 dark:text-white" x-text="contactMode === 'installer' ? 'Link to Installer' : 'Link to Project Manager'"></h3>
+                    <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Texts from {{ $conversation->phone }} will show under this name.</p>
+                </div>
+                <div class="px-6 py-4 space-y-4">
+                    <div class="relative">
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1" x-text="contactMode === 'installer' ? 'Search installers' : 'Search project managers (name or company)'"></label>
+                        <input type="text" x-model="contactSearch"
+                               @input.debounce.300ms="searchContacts()"
+                               placeholder="Type a name…"
+                               class="w-full rounded-lg border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white px-3 py-2 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none">
+                        <ul x-show="contactResults.length > 0 && !selectedContact" x-cloak
+                            class="absolute z-10 mt-1 max-h-56 w-full overflow-auto rounded-lg border border-gray-200 bg-white shadow-lg dark:bg-gray-700 dark:border-gray-600">
+                            <template x-for="c in contactResults" :key="c.id">
+                                <li @click="selectContact(c)"
+                                    class="cursor-pointer px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-600 dark:text-white">
+                                    <span x-text="c.label"></span>
+                                    <span x-show="c.phone" class="ml-1 text-xs text-gray-400" x-text="c.phone"></span>
+                                </li>
+                            </template>
+                        </ul>
+                    </div>
+                    <p x-show="selectedContact" class="text-sm text-green-700 dark:text-green-400">
+                        Selected: <span class="font-semibold" x-text="selectedContact?.label"></span>
+                    </p>
+                </div>
+                <form method="POST" :action="contactMode === 'installer' ? '{{ route('pages.sms.link-installer', $conversation) }}' : '{{ route('pages.sms.link-project-manager', $conversation) }}'">
+                    @csrf
+                    <input type="hidden" :name="contactMode === 'installer' ? 'installer_id' : 'project_manager_id'" :value="selectedContact?.id">
+                    <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end gap-3">
+                        <button type="button" @click="closeContact()"
+                                class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-600">
+                            Cancel
+                        </button>
+                        <button type="submit" :disabled="!selectedContact"
+                                class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                                x-text="contactMode === 'installer' ? 'Link Installer' : 'Link PM'">
                         </button>
                     </div>
                 </form>

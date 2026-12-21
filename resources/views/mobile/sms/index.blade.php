@@ -81,9 +81,9 @@
                                 </span>
                             @endif
                         </div>
-                        @if ($conversation->isUnknown() || $conversation->customer?->name)
+                        @if ($conversation->isUnknown() || $conversation->displayName() !== $conversation->phone)
                             <p class="text-xs text-gray-400 truncate mt-0.5">
-                                {{ $conversation->isUnknown() ? 'Unknown number' : $conversation->phone }}
+                                {{ $conversation->isUnknown() ? 'Unknown number' : ($conversation->contactLabel() ? $conversation->contactLabel() . ' · ' : '') . $conversation->phone }}
                                 @if ($conversation->channel !== 'voipms') &middot; reminders line @endif
                             </p>
                         @endif

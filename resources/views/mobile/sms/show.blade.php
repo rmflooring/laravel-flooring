@@ -46,7 +46,7 @@
         @endif
         @if ($conversation->isUnknown())
             <p class="mt-2 rounded-lg px-3 py-2 text-xs" style="background:#fefce8;color:#854d0e;">
-                Unknown number. Link it to a customer from the desktop SMS inbox.
+                Unknown number. Link it to a customer, installer or PM from the desktop SMS inbox.
             </p>
         @endif
     </div>

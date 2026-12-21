@@ -14,6 +14,8 @@ class SmsConversation extends Model
         'channel',
         'customer_id',
         'opportunity_id',
+        'installer_id',
+        'project_manager_id',
         'last_message_at',
         'unread_count',
         'status',
@@ -32,6 +34,16 @@ class SmsConversation extends Model
     public function opportunity(): BelongsTo
     {
         return $this->belongsTo(Opportunity::class);
+    }
+
+    public function installer(): BelongsTo
+    {
+        return $this->belongsTo(Installer::class);
+    }
+
+    public function projectManager(): BelongsTo
+    {
+        return $this->belongsTo(ProjectManager::class);
     }
 
     public function messages(): HasMany
@@ -66,11 +78,24 @@ class SmsConversation extends Model
 
     public function displayName(): string
     {
-        return $this->customer?->name ?? $this->phone;
+        return $this->customer?->name
+            ?? ($this->installer ? ($this->installer->company_name ?: $this->installer->contact_name) : null)
+            ?? $this->projectManager?->name
+            ?? $this->phone;
+    }
+
+    /** Who the number belongs to: Installer, PM, or null for a customer or unknown number. */
+    public function contactLabel(): ?string
+    {
+        return match (true) {
+            $this->installer_id !== null => 'Installer',
+            $this->project_manager_id !== null => 'PM',
+            default => null,
+        };
     }
 
     public function isUnknown(): bool
     {
-        return $this->customer_id === null;
+        return $this->customer_id === null && $this->installer_id === null && $this->project_manager_id === null;
     }
 }
