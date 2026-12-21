@@ -48,9 +48,59 @@ class SmsPortalController extends Controller
             $query->where('unread_count', '>', 0);
         }
 
+        $search = trim((string) $request->input('q', ''));
+        $matchedMessages = collect();
+        $otherTabMatches = 0;
+        if ($search !== '') {
+            $query->where(fn ($q) => $this->applySearch($q, $search));
+
+            // Matches in the other tab (active <-> archived), so nothing seems missing
+            $otherTabMatches = SmsConversation::query()
+                ->where('status', $view === 'archived' ? 'active' : 'archived')
+                ->where(fn ($q) => $this->applySearch($q, $search))
+                ->count();
+        }
+
         $conversations = $query->paginate(30)->withQueryString();
 
-        return view('pages.sms.index', compact('conversations', 'totalUnread', 'archivedCount', 'errorCount', 'view', 'unreadOnly'));
+        if ($search !== '') {
+            // Where the words were found in a text, show that text instead of the latest one
+            $matchedMessages = SmsMessage::whereIn('conversation_id', $conversations->pluck('id'))
+                ->where('body', 'like', '%' . $this->escapeLike($search) . '%')
+                ->latest()
+                ->get()
+                ->unique('conversation_id')
+                ->keyBy('conversation_id');
+        }
+
+        return view('pages.sms.index', compact(
+            'conversations', 'totalUnread', 'archivedCount', 'errorCount', 'view', 'unreadOnly',
+            'search', 'matchedMessages', 'otherTabMatches'
+        ));
+    }
+
+    /** Name (customer, installer, PM), phone number, job number, or words in any text. */
+    private function applySearch($q, string $search): void
+    {
+        $like = '%' . $this->escapeLike($search) . '%';
+        $digits = preg_replace('/\D/', '', $search);
+
+        $q->whereHas('customer', fn ($c) => $c->where('name', 'like', $like)->orWhere('company_name', 'like', $like))
+            ->orWhereHas('installer', fn ($i) => $i->where('company_name', 'like', $like)->orWhere('contact_name', 'like', $like))
+            ->orWhereHas('projectManager', fn ($p) => $p->where('name', 'like', $like))
+            ->orWhereHas('opportunity', fn ($o) => $o->where('job_no', 'like', $like))
+            ->orWhereHas('messages', fn ($m) => $m->where('body', 'like', $like))
+            ->orWhere('phone', 'like', $like);
+
+        // "604 555-0199" finds +16045550199
+        if (strlen($digits) >= 3 && preg_match('/^[\d\s().+-]+$/', $search)) {
+            $q->orWhere('phone', 'like', '%' . $digits . '%');
+        }
+    }
+
+    private function escapeLike(string $value): string
+    {
+        return addcslashes($value, '%_\\');
     }
 
     public function show(SmsConversation $conversation)

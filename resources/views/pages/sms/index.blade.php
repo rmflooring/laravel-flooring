@@ -46,11 +46,11 @@
 
         {{-- Tabs --}}
         <div class="flex items-center gap-1 mb-6 border-b border-gray-200 dark:border-gray-700">
-            <a href="{{ route('pages.sms.index') }}"
+            <a href="{{ route('pages.sms.index', array_filter(['q' => $search ?? null])) }}"
                class="px-4 py-2 text-sm font-medium border-b-2 -mb-px {{ $view === 'active' ? 'border-blue-600 text-blue-600 dark:text-blue-400 dark:border-blue-400' : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300' }}">
                 Active
             </a>
-            <a href="{{ route('pages.sms.index', ['view' => 'archived']) }}"
+            <a href="{{ route('pages.sms.index', array_filter(['view' => 'archived', 'q' => $search ?? null])) }}"
                class="px-4 py-2 text-sm font-medium border-b-2 -mb-px flex items-center gap-1.5 {{ $view === 'archived' ? 'border-blue-600 text-blue-600 dark:text-blue-400 dark:border-blue-400' : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300' }}">
                 Archived
                 @if ($archivedCount > 0)
@@ -70,6 +70,7 @@
                     $unreadToggleUrl = route('pages.sms.index', array_filter([
                         'view'   => $view === 'active' ? null : $view,
                         'unread' => $unreadOnly ? null : 1,
+                        'q'      => $search ?: null,
                     ]));
                 @endphp
                 <a href="{{ $unreadToggleUrl }}"
@@ -82,6 +83,35 @@
                 </a>
             @endif
         </div>
+
+        @if ($view !== 'errors')
+            <form method="GET" action="{{ route('pages.sms.index') }}" class="mb-4 flex flex-wrap items-center gap-2">
+                @if ($view === 'archived')<input type="hidden" name="view" value="archived">@endif
+                @if ($unreadOnly)<input type="hidden" name="unread" value="1">@endif
+                <div class="relative flex-1" style="min-width:16rem;max-width:32rem;">
+                    <svg class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z"/>
+                    </svg>
+                    <input type="search" name="q" value="{{ $search }}" placeholder="Search name, phone, job # or message text…"
+                           class="w-full rounded-lg border border-gray-300 bg-white py-2 pr-3 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                           style="padding-left:2.25rem;">
+                </div>
+                <button type="submit" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">Search</button>
+                @if ($search !== '')
+                    <a href="{{ route('pages.sms.index', array_filter(['view' => $view === 'archived' ? 'archived' : null, 'unread' => $unreadOnly ? 1 : null])) }}"
+                       class="text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200">Clear</a>
+                    <span class="text-sm text-gray-500 dark:text-gray-400">
+                        {{ $conversations->total() }} {{ Str::plural('conversation', $conversations->total()) }} found
+                        @if ($otherTabMatches > 0)
+                            &middot;
+                            <a href="{{ route('pages.sms.index', array_filter(['view' => $view === 'archived' ? null : 'archived', 'q' => $search])) }}" class="text-blue-600 hover:underline dark:text-blue-400">
+                                {{ $otherTabMatches }} more in {{ $view === 'archived' ? 'Active' : 'Archived' }}
+                            </a>
+                        @endif
+                    </span>
+                @endif
+            </form>
+        @endif
 
         @if ($view === 'errors')
             @if ($failures->isEmpty())
@@ -128,7 +158,9 @@
                 <svg class="mx-auto mb-3 h-10 w-10 text-gray-300 dark:text-gray-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 0 0 2.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 0 1-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 0 0-1.091-.852H4.5A2.25 2.25 0 0 0 2.25 4.5v2.25Z"/>
                 </svg>
-                @if ($unreadOnly)
+                @if ($search !== '')
+                    <p class="text-sm">No {{ $view === 'archived' ? 'archived ' : '' }}conversations match "{{ $search }}".</p>
+                @elseif ($unreadOnly)
                     <p class="text-sm">No unread {{ $view === 'archived' ? 'archived ' : '' }}conversations.</p>
                     <p class="mt-1 text-xs text-gray-400 dark:text-gray-500">You're all caught up. <a href="{{ route('pages.sms.index', $view === 'archived' ? ['view' => 'archived'] : []) }}" class="text-blue-600 hover:underline dark:text-blue-400">Show all</a></p>
                 @else
@@ -164,7 +196,18 @@
                                     </div>
                                     <div class="flex items-center justify-between gap-2">
                                         <p class="truncate text-xs text-gray-500 dark:text-gray-400">
-                                            @if ($latest)
+                                            @php $matched = $matchedMessages[$conversation->id] ?? null; @endphp
+                                            @if ($matched)
+                                                @php
+                                                    $text = $matched->body;
+                                                    $pos = mb_stripos($text, $search);
+                                                    $start = max(0, $pos - 30);
+                                                    $snippet = ($start > 0 ? '…' : '') . mb_substr($text, $start, 110) . (mb_strlen($text) > $start + 110 ? '…' : '');
+                                                    $hl = preg_replace('/' . preg_quote(e($search), '/') . '/iu', '<mark style="background:#fef08a;color:inherit;padding:0 1px;border-radius:2px;">$0</mark>', e($snippet));
+                                                @endphp
+                                                <span class="font-medium text-gray-600 dark:text-gray-300">{{ $matched->isOutbound() ? 'You' : 'Them' }}, {{ $matched->created_at->format('M j') }}:</span>
+                                                {!! $hl !!}
+                                            @elseif ($latest)
                                                 @if ($latest->isOutbound())
                                                     <span class="font-medium text-gray-600 dark:text-gray-300">You:</span>
                                                 @endif
