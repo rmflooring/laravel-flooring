@@ -181,6 +181,25 @@ class AgentActionService
 
                 return $this->editedSince($po, $action->after) ? 'Someone has edited that purchase order since, so it stays.' : null;
 
+            case 'allocate_inventory':
+                $allocations = \App\Models\InventoryAllocation::whereIn('id', $action->after['allocation_ids'] ?? [])->get();
+                if ($allocations->isEmpty()) {
+                    return 'That stock has already been taken off the sale.';
+                }
+                $moved = \App\Models\PickTicketItem::whereIn('inventory_allocation_id', $allocations->pluck('id'))
+                    ->whereHas('pickTicket', fn ($q) => $q->whereNotIn('status', ['pending', 'ready']))
+                    ->exists();
+
+                return $moved ? 'The warehouse has already picked or delivered that stock.' : null;
+
+            case 'create_rfc':
+                $rfc = \App\Models\CustomerReturn::find($action->subject_id);
+                if (! $rfc) {
+                    return 'That RFC has already been deleted.';
+                }
+
+                return $rfc->status !== 'draft' ? 'That RFC has been received into inventory.' : null;
+
             case 'add_note':
                 $note = OpportunityNote::find($action->subject_id);
                 if (! $note) {
@@ -214,6 +233,8 @@ class AgentActionService
                 'add_note' => $this->deleteNote($action->subject_id),
                 'create_estimate' => $this->deleteEstimate($action->subject_id),
                 'create_purchase_order' => $this->deletePurchaseOrder($action->subject_id),
+                'allocate_inventory' => $this->releaseAllocations($action),
+                'create_rfc' => $this->deleteRfc($action->subject_id),
             };
 
             $action->update(['undone_at' => now(), 'undone_by' => $user->id]);
@@ -312,6 +333,29 @@ class AgentActionService
         $po->forceDelete(); // lines go with it (cascade)
 
         return "Purchase order {$po->po_number} deleted.";
+    }
+
+    /** Same as removing an allocation on the Sale Status page: the pick ticket line stays, unlinked, and the stock is free again. */
+    private function releaseAllocations(AgentAction $action): string
+    {
+        $allocations = \App\Models\InventoryAllocation::whereIn('id', $action->after['allocation_ids'] ?? [])->get();
+        foreach ($allocations as $allocation) {
+            \App\Models\PickTicketItem::where('inventory_allocation_id', $allocation->id)->update(['inventory_allocation_id' => null]);
+            $allocation->delete();
+        }
+        $count = $allocations->count();
+
+        return ($count === 1 ? 'Allocation' : "{$count} allocations") . ' removed; the stock is available again.';
+    }
+
+    /** A draft RFC has no inventory receipts, so it goes completely (as "delete permanently" on the RFC list). */
+    private function deleteRfc(int $id): string
+    {
+        $rfc = \App\Models\CustomerReturn::withTrashed()->findOrFail($id);
+        $rfc->items()->delete();
+        $rfc->forceDelete();
+
+        return "RFC {$rfc->rfc_number} deleted.";
     }
 
     private function deleteNote(int $id): string

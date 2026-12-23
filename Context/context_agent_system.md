@@ -459,6 +459,62 @@ Safety layers, all in `DataQueryTools`:
 
 The system prompt has a "how the data fits together" section (sales vs estimates, catalog link vs free-text product columns on lines, cancelled/removed/soft-deleted rows, never sum across units).
 
+## Material coverage and allocating stock (2026-12-23) — Agent page and email
+
+`check_material_coverage` (read-only) and `allocate_from_inventory` (write) in
+`app/Services/Agent/Command/InventoryTools.php`. Agent action `allocate_inventory`, FM permission
+`view sale status` (same as "Assign from stock"); seeded on for roles with that permission
+(migration `2026_12_23_150000_add_allocate_inventory_agent_access.php`: Manager, Warehouse on dev).
+Both are in `EMAIL_SHARED_TOOLS`; the email path holds them to the task's opportunity (via the sale's job).
+
+Rules agreed with Richard:
+- A line still needs: Order Qty (or Qty) − allocated from stock (allocations on a cancelled PT don't count)
+  − still owed on non-cancelled POs (`PurchaseOrderItem::remainingQty()`). Received PO stock is
+  auto-allocated on receipt, so it's counted once. Qty on a PO is never pulled from stock.
+- Stock matches like the Sale Status page: `InventoryService::resolveStyleId()`, or for a line with no
+  catalog item, receipts from that line's own PO items. Never a "similar" product. Availability is
+  `InventoryReceipt::available_qty` (what `allocate()` enforces). Oldest receipt first; never more than
+  the line needs; a receipt shared by two lines is used once.
+- **Plan, then confirm**: without `confirmed=true` it returns the plan (`held`) and writes nothing; the
+  prompt says to show it and ask, and email asks via request_clarification. Confirmed: the plan is worked
+  out again inside a transaction (receipts locked), then `InventoryService::allocate()` +
+  `PickTicketService::createFromAllocation()` per step, linked to the WO like `InventoryAllocationController::store`.
+- Refused on unapproved sales and with a change order in progress (same as POs).
+- Sales are found by **sale_number** ("sale #245"). Sale ids and numbers differ (dev: id 117 = #114), so the
+  tools prefer sale_number; `get_opportunity` now also returns `sale_id`.
+- Undo (`agent_actions.action = allocate_inventory`, after.allocation_ids): only while every pick ticket
+  holding them is pending/ready. Same as removing an allocation on Sale Status: PT line unlinked, allocation
+  deleted, stock free again.
+
+Verified in tinker on the dev DB (rolled back): coverage maths per case (in stock, partly on PO, no stock,
+already covered), FIFO split across receipts, held plan writes nothing, confirm allocates + PT lines,
+repeat confirm is a no-op, undo + its picked-PT block, line filter, unapproved/unknown sale, permission,
+email job hold, email plan/confirm + undo event. No live Claude call was made in testing.
+
+## Returns from the customer (RFCs) (2026-12-23) — Agent page and email
+
+`list_returnable_material` (read-only), `create_rfc`, `receive_rfc` in `app/Services/Agent/Command/RfcTools.php`.
+Agent action `create_rfcs`, FM permission `create rfcs`; seeded on for roles with it (migration
+`2026_12_23_160000_add_create_rfcs_agent_access.php`: Manager, Warehouse on dev). All three in `EMAIL_SHARED_TOOLS`,
+held to the task's job (receive_rfc via the RFC's sale).
+
+Rules agreed with Richard:
+- RFC made like the New RFC form: Draft, linked to the pick ticket and sale, lines copied from the pick ticket
+  lines (item_name, unit, sale_item_id). One RFC per pick ticket.
+- Returnable per pick ticket line = delivered − returned − qty on draft RFCs. Over-returns and undelivered
+  lines are refused. condition good/damaged/partial (good by default).
+- After create_rfc the agent asks "Put this back into inventory now?", naming damaged/partial items first.
+  Yes → receive_rfc = `CustomerReturnService::receive()` (same as the RFC page's Receive: receipt per line,
+  PT returned_qty, PT status, RFC received; received_by defaults to the user). No → stays Draft.
+  The app still has no "received, not restocked" option; Richard chose to leave "no" as Draft.
+- Undo: create_rfc while Draft (items + RFC force-deleted; a draft has no receipts). receive_rfc is
+  recorded (`receive_rfc` action) but not undoable from the agent.
+- RFC numbers look like RFC-21-72; receive_rfc also accepts "21-72".
+
+Verified in tinker on the dev DB (rolled back): returnable maths, over-return/undelivered refused, draft
+create with damaged flag, draft qty no longer returnable, undo, receive (stock + PT returned), repeat receive
+refused, undo blocked once received, permission, email job hold and email create/receive. No live Claude call.
+
 ## Knowledge Assistant points to the Agent page (2026-12-15)
 
 `RunKnowledgeChatQuery` appends `AGENT_PAGE_PROMPT` for users who can open the Agent page (admin or

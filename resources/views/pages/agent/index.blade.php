@@ -120,7 +120,7 @@
                                                     <div class="flex items-start justify-between gap-2">
                                                         <p class="font-semibold text-gray-900 dark:text-white" x-text="card.title"></p>
                                                         <span class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium"
-                                                              :style="({opportunity: 'background:#dbeafe;color:#1e40af', rfm: 'background:#fef3c7;color:#92400e', files: 'background:#ede9fe;color:#5b21b6', note: 'background:#dcfce7;color:#166534', estimate: 'background:#e0e7ff;color:#3730a3', purchase_order: 'background:#ffedd5;color:#9a3412'})[card.type] || 'background:#f3f4f6;color:#374151'"
+                                                              :style="({opportunity: 'background:#dbeafe;color:#1e40af', rfm: 'background:#fef3c7;color:#92400e', files: 'background:#ede9fe;color:#5b21b6', note: 'background:#dcfce7;color:#166534', estimate: 'background:#e0e7ff;color:#3730a3', purchase_order: 'background:#ffedd5;color:#9a3412', sale: 'background:#ccfbf1;color:#115e59', rfc: 'background:#fce7f3;color:#9d174d'})[card.type] || 'background:#f3f4f6;color:#374151'"
                                                               x-text="card.badge"></span>
                                                     </div>
                                                     <template x-for="(line, i) in card.lines" :key="i">

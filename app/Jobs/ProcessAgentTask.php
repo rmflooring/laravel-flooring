@@ -92,6 +92,20 @@ class ProcessAgentTask implements ShouldQueue
         already exists, ask whether to start another. After creating, mention every heads_up
         in your final text.
 
+        Material: check_material_coverage says what each material line on the job's sale still
+        needs and what stock in inventory could cover. To allocate stock, call
+        allocate_from_inventory WITHOUT confirmed first: it changes nothing and returns the plan.
+        Ask (request_clarification) with the plan in plain words: each line, qty and which stock,
+        and what stays short. Only pass confirmed=true after the reply says yes. If nothing can be
+        allocated, say so in your final text and list what still needs material. Exact matches
+        only; quantity already on a purchase order is left to it.
+
+        Returns (RFCs): list_returnable_material shows what's out at the job that can come back.
+        create_rfc makes a Draft RFC (condition good unless the email says damaged/partial; never
+        more than can_return). Then ask (request_clarification) whether to put it back into
+        inventory now, naming any damaged or partial items in the question. Only call receive_rfc
+        after the reply says yes; if no, it stays a Draft for the warehouse to receive.
+
         These tools only work on the opportunity resolved for this task. Dates and times are
         Pacific; today's date is in the message.
 
@@ -594,6 +608,8 @@ class ProcessAgentTask implements ShouldQueue
         $writes = app(\App\Services\Agent\Command\WriteTools::class);
         $estimates = app(\App\Services\Agent\Command\EstimateTools::class);
         $lookups = app(\App\Services\Agent\Command\LookupTools::class);
+        $inventory = app(\App\Services\Agent\Command\InventoryTools::class);
+        $rfcs = app(\App\Services\Agent\Command\RfcTools::class);
 
         if ($name === 'update_opportunity' && array_key_exists('requires_rfm', $input) && ! array_key_exists('requires_measure', $input)) {
             $input['requires_measure'] = $input['requires_rfm'];
@@ -602,6 +618,10 @@ class ProcessAgentTask implements ShouldQueue
         // Held to this task's job, as the email-only tools are
         $oppId = match ($name) {
             'update_rfm' => (int) \App\Models\Rfm::whereKey((int) ($input['rfm_id'] ?? 0))->value('opportunity_id'),
+            'receive_rfc' => (int) \App\Models\Sale::whereKey($rfcs->rfc($input)->sale_id)->value('opportunity_id'),
+            'check_material_coverage', 'allocate_from_inventory', 'list_returnable_material', 'create_rfc' => ($sale = $inventory->sale($input))
+                ? (int) $sale->opportunity_id
+                : (int) ($input['opportunity_id'] ?? 0),
             'search_estimate_catalog' => null,
             default => (int) ($input['opportunity_id'] ?? 0),
         };
@@ -621,6 +641,11 @@ class ProcessAgentTask implements ShouldQueue
             'update_rfm' => $writes->updateRfm($user, null, $input),
             'search_estimate_catalog' => $estimates->searchCatalog($user, $input),
             'create_estimate' => $estimates->createEstimate($user, null, $input),
+            'check_material_coverage' => $inventory->checkCoverage($user, $input),
+            'allocate_from_inventory' => $inventory->allocate($user, null, $input),
+            'list_returnable_material' => $rfcs->listReturnable($user, $input),
+            'create_rfc' => $rfcs->create($user, null, $input),
+            'receive_rfc' => $rfcs->receive($user, null, $input),
         };
 
         $done = collect($out['cards'] ?? [])->filter(fn ($c) => ! empty($c['action']['id']));

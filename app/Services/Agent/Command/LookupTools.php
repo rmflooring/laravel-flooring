@@ -179,6 +179,7 @@ class LookupTools
                 'created' => $e->created_at?->toDateString(),
             ])->values()->all(),
             'sales' => $sales->map(fn ($s) => [
+                'sale_id' => $s->id,
                 'sale_number' => $s->sale_number,
                 'status' => $s->status,
                 // revised_contract_total is stored as 0.00 until a change order revises it

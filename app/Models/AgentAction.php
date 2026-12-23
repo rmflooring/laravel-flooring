@@ -41,6 +41,9 @@ class AgentAction extends Model
             'add_note' => 'Added note',
             'create_estimate' => 'Started estimate',
             'create_purchase_order' => 'Created purchase order',
+            'allocate_inventory' => 'Allocated stock',
+            'create_rfc' => 'Created RFC',
+            'receive_rfc' => 'Received RFC into inventory',
             default => $this->action,
         };
     }

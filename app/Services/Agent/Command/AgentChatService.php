@@ -39,6 +39,8 @@ class AgentChatService
         private EstimateTools $estimates,
         private PurchaseOrderTools $purchaseOrders,
         private DataQueryTools $data,
+        private InventoryTools $inventory,
+        private RfcTools $rfcs,
     ) {}
 
     /**
@@ -167,6 +169,11 @@ class AgentChatService
                 'create_estimate' => $this->writeResult($this->estimates->createEstimate($user, $chat, $input)),
                 'list_materials_to_order' => [$this->purchaseOrders->listMaterials($user, $input), 'find'],
                 'create_purchase_order' => $this->writeResult($this->purchaseOrders->createPurchaseOrder($user, $chat, $input)),
+                'check_material_coverage' => [$this->inventory->checkCoverage($user, $input), 'find'],
+                'allocate_from_inventory' => $this->writeResult($this->inventory->allocate($user, $chat, $input)),
+                'list_returnable_material' => [$this->rfcs->listReturnable($user, $input), 'find'],
+                'create_rfc' => $this->writeResult($this->rfcs->create($user, $chat, $input)),
+                'receive_rfc' => $this->writeResult($this->rfcs->receive($user, $chat, $input)),
                 'describe_data' => [$this->data->describe($user, $input), 'find'],
                 'run_query' => [$this->data->query($user, $input), 'find'],
                 'undo_action' => [$this->undoFromChat($user, $chat, (int) ($input['action_id'] ?? 0)), 'find'],
@@ -346,6 +353,12 @@ class AgentChatService
               (search_estimate_catalog).
             - Order material: create a purchase order on an approved sale (list_materials_to_order, then
               create_purchase_order). It's saved as Pending; you never send it to the vendor.
+            - Material coverage: what each material line on a sale still needs and whether stock in
+              inventory can cover it (check_material_coverage), and allocate that stock to the sale's pick
+              ticket (allocate_from_inventory, only after the user confirms the plan).
+            - Returns from the customer (RFCs): see what's out at a job that can come back
+              (list_returnable_material), create an RFC (create_rfc), and put it back into inventory
+              (receive_rfc, only after the user says yes).
             - Answer questions from the data (describe_data, then run_query): which jobs used a product,
               how much of it we sold, sales or invoicing totals by month, salesperson, customer or vendor,
               open POs, what's been received, counts and comparisons. Anything that's in Floor Manager.
@@ -410,6 +423,29 @@ class AgentChatService
               address, or picked up. If they didn't say, ask once. Only pass dates and notes they gave.
             - After creating, say the PO number, vendor, lines and cost total, pass on every heads_up,
               and remind them it's Pending: they review it and send it to the vendor from the PO page.
+
+            Allocating material from inventory:
+            - Pass the sale_number the user gave ("sale #245" is sale_number 245; it is NOT the sale_id), or
+              find it with get_opportunity. Then call allocate_from_inventory WITHOUT confirmed. It changes nothing and returns the plan.
+            - Show the plan briefly: each line, the qty and which stock it comes from; then what stays short
+              and why (no matching stock, or not enough); lines already covered can be one short sentence.
+              If nothing can be allocated, say so plainly, list what still needs material, and offer to
+              create a purchase order for it.
+            - Ask "Allocate this?" and stop. Only when the user says yes, call it again with confirmed=true and
+              the same sale_item_ids. Never pass confirmed=true on the first call.
+            - Only exact matches are used; never suggest a different product to fill a gap. Quantity already on
+              a purchase order is left to that PO.
+            - After allocating, say what was allocated, the pick ticket number, and anything still short.
+
+            Returns from the customer (RFCs):
+            - Call list_returnable_material for the sale. Match what the user says is coming back to its lines;
+              if a line is unclear (two similar products) or they gave no quantity, ask. Never return more than
+              can_return; if they ask for more, say how much is still out.
+            - condition is good unless they said damaged or partial. Pass a reason only if they gave one.
+            - After create_rfc, say the RFC number and lines, then ask: "Put this back into inventory now?" If any
+              item is damaged or partial, point those out in the same question so nobody restocks them by accident.
+            - Yes: call receive_rfc for each RFC, then say it's back in inventory. No: it stays a Draft and the
+              warehouse receives it when the material arrives; say so. Never call receive_rfc without a yes.
 
             Answering questions from the data:
             - Use the specific tools for one job's status (get_opportunity). For anything across jobs,

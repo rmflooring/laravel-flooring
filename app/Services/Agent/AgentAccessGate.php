@@ -28,6 +28,8 @@ class AgentAccessGate
         'add_notes' => ['Add notes and log calls or emails', 'view opportunities'],
         'start_estimates' => ['Start draft estimates', 'create estimates'],
         'create_purchase_orders' => ['Create purchase orders (not sent to the vendor)', 'create purchase orders'],
+        'allocate_inventory' => ['Check material coverage and allocate stock from inventory', 'view sale status'],
+        'create_rfcs' => ['Create RFCs (returns from the customer) and receive them into inventory', 'create rfcs'],
         'ask_data' => ['Ask questions about the business data: sales, products, jobs, money', 'view reports'],
     ];
 
@@ -49,6 +51,11 @@ class AgentAccessGate
         'create_estimate' => ['start_estimates'],
         'list_materials_to_order' => ['create_purchase_orders'],
         'create_purchase_order' => ['create_purchase_orders'],
+        'check_material_coverage' => ['allocate_inventory'],
+        'allocate_from_inventory' => ['allocate_inventory'],
+        'list_returnable_material' => ['create_rfcs'],
+        'create_rfc' => ['create_rfcs'],
+        'receive_rfc' => ['create_rfcs'],
         'describe_data' => ['ask_data'],
         'run_query' => ['ask_data'],
         // Email agent (create_opportunity there can also create the job site customer)

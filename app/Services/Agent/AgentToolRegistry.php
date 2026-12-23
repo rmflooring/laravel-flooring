@@ -12,7 +12,8 @@ namespace App\Services\Agent;
 class AgentToolRegistry
 {
     /** Agent page tools the email agent also uses, so both behave the same way. */
-    public const EMAIL_SHARED_TOOLS = ['get_opportunity', 'update_opportunity', 'create_rfm', 'update_rfm', 'search_estimate_catalog', 'create_estimate'];
+    public const EMAIL_SHARED_TOOLS = ['get_opportunity', 'update_opportunity', 'create_rfm', 'update_rfm', 'search_estimate_catalog', 'create_estimate',
+        'check_material_coverage', 'allocate_from_inventory', 'list_returnable_material', 'create_rfc', 'receive_rfc'];
 
     public static function forEmail(): array
     {
@@ -739,6 +740,92 @@ class AgentToolRegistry
                         'special_instructions' => ['type' => 'string', 'description' => 'Notes for the vendor, only if the user gave some.'],
                     ],
                     'required' => ['sale_id', 'vendor', 'items', 'fulfillment_method'],
+                ],
+            ],
+            [
+                'name' => 'check_material_coverage',
+                'description' => 'Material coverage for a sale (or every sale of a job): for each material line, how much is '
+                    . 'needed, already allocated from inventory, still owed on open purchase orders, still needed, and how '
+                    . 'much of that matching stock in inventory could cover. Changes nothing.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'sale_number' => ['type' => 'string', 'description' => 'The sale number people use: "sale #245" is 245. Not the same as sale_id.'],
+                        'sale_id' => ['type' => 'integer', 'description' => 'Only if you have the id from a tool result.'],
+                        'opportunity_id' => ['type' => 'integer', 'description' => 'Instead of sale_id: all of the job\'s sales.'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'allocate_from_inventory',
+                'description' => 'Allocate matching stock from inventory to the material lines of an approved sale that still '
+                    . 'need material (not counting what is already on a purchase order), oldest stock first, and add it to '
+                    . 'the sale\'s pick ticket. Without confirmed=true it only returns the plan and changes nothing: show the '
+                    . 'plan, ask the user to confirm, then call again with confirmed=true.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'sale_number' => ['type' => 'string', 'description' => 'The sale number people use: "sale #245" is 245. Not the same as sale_id.'],
+                        'sale_id' => ['type' => 'integer', 'description' => 'Only if you have the id from a tool result.'],
+                        'sale_item_ids' => ['type' => 'array', 'items' => ['type' => 'integer'],
+                            'description' => 'Only these material lines, if the user named some. Omit for every line.'],
+                        'confirmed' => ['type' => 'boolean', 'description' => 'True only after the user said yes to the plan.'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'list_returnable_material',
+                'description' => 'Material that went out to a job on pick tickets and can come back on an RFC (return from '
+                    . 'customer): per pick ticket line, delivered, already returned, already on a draft RFC, and how much can '
+                    . 'still be returned. Use before create_rfc. Changes nothing.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'sale_number' => ['type' => 'string', 'description' => 'The sale number people use: "sale #245" is 245. Not the same as sale_id.'],
+                        'sale_id' => ['type' => 'integer', 'description' => 'Only if you have the id from a tool result.'],
+                        'opportunity_id' => ['type' => 'integer', 'description' => 'Instead of a sale: all of the job\'s sales.'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'create_rfc',
+                'description' => 'Create an RFC (return from customer) as a Draft for material coming back from a job, one RFC per '
+                    . 'pick ticket. Nothing goes back into inventory until receive_rfc.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'sale_number' => ['type' => 'string', 'description' => 'The sale number people use: "sale #245" is 245.'],
+                        'sale_id' => ['type' => 'integer', 'description' => 'Only if you have the id from a tool result.'],
+                        'items' => [
+                            'type' => 'array',
+                            'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'pick_ticket_item_id' => ['type' => 'integer', 'description' => 'From list_returnable_material.'],
+                                    'quantity' => ['type' => 'number'],
+                                    'condition' => ['type' => 'string', 'enum' => ['good', 'damaged', 'partial'], 'description' => 'good unless the user said otherwise.'],
+                                    'notes' => ['type' => 'string', 'description' => 'Only if the user gave a note for this line.'],
+                                ],
+                                'required' => ['pick_ticket_item_id', 'quantity'],
+                            ],
+                        ],
+                        'reason' => ['type' => 'string', 'description' => 'Why it is coming back, if the user said (e.g. leftover, wrong colour).'],
+                        'notes' => ['type' => 'string', 'description' => 'Only if the user gave notes.'],
+                    ],
+                    'required' => ['items'],
+                ],
+            ],
+            [
+                'name' => 'receive_rfc',
+                'description' => 'Receive a draft RFC: puts its material back into inventory and marks it returned on the pick '
+                    . 'ticket. Only after the user said yes to putting it back into inventory. Can\'t be undone by the agent.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'rfc_number' => ['type' => 'string', 'description' => 'e.g. RFC-21-72, from create_rfc.'],
+                        'received_by' => ['type' => 'string', 'description' => 'Only if the user said who received it; otherwise the user.'],
+                    ],
+                    'required' => ['rfc_number'],
                 ],
             ],
             [
