@@ -70,6 +70,13 @@
         {{ session('error') }}
     </div>
 @endif
+@if ($errors->any())
+    <div class="mb-4 p-4 text-red-800 bg-red-50 border border-red-200 rounded-lg">
+        @foreach ($errors->all() as $message)
+            <div>{{ $message }}</div>
+        @endforeach
+    </div>
+@endif
 
                 @php
                     $isApprovedLocked = $estimate->status === 'approved';
@@ -183,11 +190,11 @@
                                 <div>
                                     <label for="sent_customer_po" class="block text-xs font-medium text-blue-900 mb-1">Customer PO</label>
                                     <input type="text" id="sent_customer_po" name="customer_po" form="estimate-sent-status-form"
-                                           value="{{ $estimate->customer_po }}" placeholder="Optional"
+                                           value="{{ old('customer_po', $estimate->customer_po) }}" placeholder="Required to approve"
                                            class="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg p-2" style="width:180px">
                                 </div>
                                 <button type="submit" name="status" value="approved" form="estimate-sent-status-form"
-                                        onclick="return document.getElementById('sent_customer_po').value.trim() !== '' || confirm('No Customer PO number has been entered. Mark approved anyway?')"
+                                        onclick="var po = document.getElementById('sent_customer_po'); if (po.value.trim() === '') { alert('Enter the customer PO number to approve this estimate.'); po.focus(); return false; } return true;"
                                         class="px-4 py-2 text-sm font-medium text-white bg-green-600 rounded-lg hover:bg-green-700">
                                     Mark Approved
                                 </button>
@@ -2559,9 +2566,10 @@
         estimateForm.addEventListener('submit', function (e) {
             if (!statusSelect || !poInput) return;
             if (statusSelect.value === 'approved' && poInput.value.trim() === '') {
-                if (!confirm('No Customer PO number has been entered. Do you want to continue saving?')) {
-                    e.preventDefault();
-                }
+                alert('Enter the customer PO number to approve this estimate.');
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                poInput.focus();
             }
         }, true);
     }

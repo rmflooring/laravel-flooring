@@ -502,7 +502,7 @@ public function update(Request $request, Estimate $estimate)
         'condition_id'         => ['nullable', 'integer', 'exists:conditions,id'],
         'condition_body'       => ['nullable', 'string'],
 		'status'       => ['required', 'in:draft,sent,revised,approved,rejected'],
-		'customer_po'  => ['nullable', 'string', 'max:255'],
+		'customer_po'  => ['nullable', 'string', 'max:255', 'required_if:status,approved'],
 
 		'homeowner_name'  => ['nullable', 'string', 'max:255'],
 		'homeowner_phone'  => ['nullable', 'string', 'max:255'],
@@ -566,6 +566,8 @@ public function update(Request $request, Estimate $estimate)
 'rooms.*.freight.*.line_total'          => ['nullable', 'numeric'],
 'rooms.*.freight.*.notes'               => ['nullable', 'string'],
 'rooms.*.freight.*.internal_notes'      => ['nullable', 'string'],
+     ], [
+        'customer_po.required_if' => 'Enter the customer PO number to approve this estimate.',
     ]);
 
 			\Log::info('[Estimate update] raw vs validated labour', [
@@ -1169,7 +1171,9 @@ public function updateSentStatus(Request $request, Estimate $estimate)
 
     $data = $request->validate([
         'status'      => ['required', 'in:approved,rejected'],
-        'customer_po' => ['nullable', 'string', 'max:255'],
+        'customer_po' => ['nullable', 'string', 'max:255', 'required_if:status,approved'],
+    ], [
+        'customer_po.required_if' => 'Enter the customer PO number to approve this estimate.',
     ]);
 
     $estimate->update([
