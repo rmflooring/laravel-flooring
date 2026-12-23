@@ -698,10 +698,18 @@ class PickTicketService
      * safe way to know which line should absorb the change. A line is never set
      * below what's already been delivered on it. A partially delivered ticket
      * whose lines are all now fully delivered is closed out as delivered.
+     *
+     * A line tied to an inventory allocation is never raised above that
+     * allocation's quantity: raising it would ask the warehouse for stock that
+     * isn't reserved. Found live 2026-12-23, Sale #113: PO received 12 of 14,
+     * the line was claimed at 12, a sale save pushed it to 14, then the loose
+     * 2 were allocated as a second line, so the ticket asked for 16. A shortfall
+     * stays visible as unallocated qty on the sale; only an unallocated
+     * placeholder line follows the sale qty up.
      */
     public function syncQuantitiesFromSale(Sale $sale): void
     {
-        $items = PickTicketItem::with(['saleItem', 'pickTicket'])
+        $items = PickTicketItem::with(['saleItem', 'pickTicket', 'inventoryAllocation'])
             ->whereNotNull('sale_item_id')
             ->whereHas('pickTicket', fn ($q) => $q
                 ->where('sale_id', $sale->id)
@@ -725,7 +733,13 @@ class PickTicketService
                 continue;
             }
 
-            $target = max(self::effectiveQty($item->saleItem), (float) $item->delivered_qty);
+            $target = self::effectiveQty($item->saleItem);
+
+            if ($item->inventory_allocation_id && $item->inventoryAllocation) {
+                $target = min($target, (float) $item->inventoryAllocation->quantity);
+            }
+
+            $target = max($target, (float) $item->delivered_qty);
 
             if (abs($target - (float) $item->quantity) < 0.005) {
                 continue;
