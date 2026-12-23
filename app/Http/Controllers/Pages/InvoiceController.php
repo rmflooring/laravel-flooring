@@ -156,10 +156,14 @@ class InvoiceController extends Controller
             ->orderByDesc('opened_at')
             ->value('opened_at');
 
+        $qboMissingPayments = $invoice->qbo_id
+            ? InvoicePayment::missingFromQbo()->where('invoice_id', $invoice->id)->with('customerPayment')->orderBy('payment_date')->get()
+            : collect();
+
         return view('pages.invoices.show', compact(
             'sale', 'invoice', 'paymentMethods', 'taxBreakdown',
             'pmEmail', 'homeownerEmail', 'customerContacts', 'emailSubject', 'emailBody',
-            'openedAt', 'availableCredits'
+            'openedAt', 'availableCredits', 'qboMissingPayments'
         ));
     }
 

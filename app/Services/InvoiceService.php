@@ -158,8 +158,10 @@ class InvoiceService
             return;
         }
 
+        $created = collect();
+
         foreach ($pendingDeposits as $deposit) {
-            InvoicePayment::create([
+            $created[] = InvoicePayment::create([
                 'invoice_id'       => $invoice->id,
                 'sale_payment_id'  => $deposit->id,
                 'customer_payment_id' => $deposit->customer_payment_id,
@@ -178,6 +180,32 @@ class InvoiceService
         $excess       = round($pendingTotal - (float) $invoice->grand_total, 2);
         if ($excess > 0.005) {
             $this->issueOverpaymentCredit($sale, $invoice, $excess, $pendingTotal);
+        }
+
+        $this->pushAppliedDepositsToQbo($invoice, $created);
+    }
+
+    /**
+     * If the invoice is already in QBO, send the deposit payments just applied to it
+     * right away (split customer payments are re-pushed once each). An invoice not in
+     * QBO yet gets them when it's pushed — see QboSyncService::pushInvoice().
+     * Never throws: a QBO problem must not stop the invoice from being saved.
+     */
+    private function pushAppliedDepositsToQbo(Invoice $invoice, \Illuminate\Support\Collection $created): void
+    {
+        if ($created->isEmpty() || ! $invoice->fresh()?->qbo_id) {
+            return;
+        }
+
+        try {
+            if (! app(\App\Services\QuickBooksService::class)->isConnected()) {
+                return;
+            }
+
+            app(\App\Services\CustomerPaymentService::class)->resync($created->pluck('customer_payment_id'));
+            app(\App\Services\QboSyncService::class)->pushUnsyncedInvoicePayments($invoice->fresh());
+        } catch (\Throwable $e) {
+            \Log::error('[Invoice] Pushing applied deposits to QBO failed', ['invoice_id' => $invoice->id, 'error' => $e->getMessage()]);
         }
     }
 

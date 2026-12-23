@@ -297,6 +297,38 @@
                 </div>
             </div>
 
+            {{-- Payments on synced invoices that never reached QBO --}}
+            @if ($missingPayments->isNotEmpty())
+                <div class="bg-amber-50 border border-amber-200 rounded-lg shadow-sm p-6">
+                    <h2 class="text-base font-semibold text-amber-900 mb-1">Payments not in QuickBooks</h2>
+                    <p class="text-sm text-amber-800 mb-3">These invoices are in QuickBooks but these payments aren't, so QBO shows them as still owing. Open the invoice and push the payment (or re-sync the invoice).</p>
+                    <table class="w-full text-sm">
+                        <thead>
+                            <tr class="text-xs uppercase text-amber-800 text-left">
+                                <th class="py-1 pr-3">Invoice</th>
+                                <th class="py-1 pr-3">Date</th>
+                                <th class="py-1 pr-3 text-right">Amount</th>
+                                <th class="py-1">Last error</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-100">
+                            @foreach ($missingPayments as $missing)
+                                <tr>
+                                    <td class="py-1.5 pr-3">
+                                        <a href="{{ route('pages.sales.invoices.show', [$missing->invoice->sale_id, $missing->invoice]) }}" class="text-blue-700 hover:underline">#{{ $missing->invoice->invoice_number }}</a>
+                                        @if ($missing->sale_payment_id) <span class="text-xs text-gray-500">deposit</span> @endif
+                                        @if ($missing->customer_payment_id) <span class="text-xs text-gray-500">{{ $missing->customerPayment?->payment_number }}</span> @endif
+                                    </td>
+                                    <td class="py-1.5 pr-3 whitespace-nowrap">{{ $missing->payment_date->format('M j, Y') }}</td>
+                                    <td class="py-1.5 pr-3 text-right">${{ number_format((float) $missing->amount, 2) }}</td>
+                                    <td class="py-1.5 text-xs text-red-700">{{ Str::limit($missing->lastQboError() ?? '—', 160) }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @endif
+
             {{-- Recent Sync Log --}}
             <div class="bg-white border border-gray-200 rounded-lg shadow-sm p-6">
                 <h2 class="text-base font-semibold text-gray-800 mb-4">Recent Sync Activity</h2>

@@ -1018,7 +1018,22 @@ class QboSyncService
 
             app(\App\Services\CustomerPaymentService::class)->resyncForInvoice($invoice);
 
-            return ['success' => true, 'message' => 'Invoice ' . $action . ' in QuickBooks.', 'qbo_id' => $qboInvoice['Id']];
+            // Payments already on the invoice (usually deposits applied when it was
+            // created) were never sent on their own — push them now. A failure here
+            // never fails the invoice push; it's logged and shown on the invoice page.
+            $paymentResult = $this->pushUnsyncedInvoicePayments($invoice);
+
+            $message = 'Invoice ' . $action . ' in QuickBooks.';
+            if ($paymentResult['pushed'] > 0) {
+                $message .= ' ' . $paymentResult['pushed'] . ' payment' . ($paymentResult['pushed'] === 1 ? '' : 's') . ' pushed too.';
+            }
+            if (! empty($paymentResult['failed'])) {
+                $message .= ' But ' . count($paymentResult['failed']) . ' payment' . (count($paymentResult['failed']) === 1 ? '' : 's')
+                    . ' could not be pushed: ' . implode(' | ', array_unique($paymentResult['failed']));
+            }
+
+            return ['success' => true, 'message' => $message, 'qbo_id' => $qboInvoice['Id'],
+                'payments_pushed' => $paymentResult['pushed'], 'payments_failed' => $paymentResult['failed']];
 
         } catch (\Exception $e) {
             $msg = $e->getMessage();
@@ -1133,6 +1148,49 @@ class QboSyncService
             $this->qbo->log('payment', $payment->id, 'push', 'error', null, $e->getMessage());
             return ['success' => false, 'message' => $e->getMessage()];
         }
+    }
+
+    /**
+     * Push every payment on this invoice that QBO doesn't have yet and that isn't
+     * part of a split customer payment (those go through pushCustomerPayment(),
+     * via CustomerPaymentService::resyncForInvoice()).
+     *
+     * Found live 2026-12-23: deposits applied by InvoiceService::applyDepositsToInvoice()
+     * were never pushed, so 4 invoices ($10,614.69) were paid in FM but owing in QBO.
+     *
+     * @return array{pushed: int, failed: array<int, string>}  failed is keyed by payment id
+     */
+    public function pushUnsyncedInvoicePayments(Invoice $invoice): array
+    {
+        $result = ['pushed' => 0, 'failed' => []];
+
+        if (! $invoice->qbo_id) {
+            return $result;
+        }
+
+        $payments = \App\Models\InvoicePayment::where('invoice_id', $invoice->id)
+            ->whereNull('qbo_id')
+            ->whereNull('customer_payment_id')
+            ->orderBy('payment_date')
+            ->get();
+
+        foreach ($payments as $payment) {
+            try {
+                $r = $this->pushPayment($payment);
+            } catch (\Throwable $e) {
+                $this->qbo->log('payment', $payment->id, 'push', 'error', null, $e->getMessage());
+                $r = ['success' => false, 'message' => $e->getMessage()];
+            }
+
+            if ($r['success']) {
+                $result['pushed']++;
+            } else {
+                $result['failed'][$payment->id] = '$' . number_format((float) $payment->amount, 2) . ' on '
+                    . $payment->payment_date->format('M j, Y') . ': ' . $r['message'];
+            }
+        }
+
+        return $result;
     }
 
     private function mapPaymentMethod(string $method): ?string

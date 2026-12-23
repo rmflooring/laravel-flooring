@@ -56,6 +56,28 @@
         <div class="p-4 text-sm text-red-800 rounded-lg bg-red-50 dark:bg-gray-800 dark:text-red-400">{{ session('error') }}</div>
     @endif
 
+    @if ($qboMissingPayments->isNotEmpty() && app(\App\Services\QuickBooksService::class)->isConnected())
+        <div class="p-4 text-sm text-amber-900 rounded-lg bg-amber-50 border border-amber-200 dark:bg-gray-800 dark:text-gray-200">
+            <div class="font-semibold">
+                {{ $qboMissingPayments->count() }} {{ Str::plural('payment', $qboMissingPayments->count()) }} on this invoice
+                {{ $qboMissingPayments->count() === 1 ? 'is' : 'are' }} not in QuickBooks, so QBO shows more owing than Floor Manager.
+            </div>
+            <ul class="mt-2 space-y-1">
+                @foreach ($qboMissingPayments as $missing)
+                    <li>
+                        ${{ number_format((float) $missing->amount, 2) }} on {{ $missing->payment_date->format('M j, Y') }}
+                        @if ($missing->sale_payment_id) (deposit) @endif
+                        @if ($missing->customer_payment_id) (part of {{ $missing->customerPayment?->payment_number }}) @endif
+                        @if ($err = $missing->lastQboError())
+                            <span class="block text-xs text-red-700 dark:text-red-400">Last error: {{ Str::limit($err, 300) }}</span>
+                        @endif
+                    </li>
+                @endforeach
+            </ul>
+            <div class="mt-2 text-xs">Use "Re-sync to QBO" above to push them, or "Push to QBO" on each payment below.</div>
+        </div>
+    @endif
+
     {{-- Invoice header card --}}
     <div class="p-6 bg-white border border-gray-200 rounded-lg shadow-sm dark:bg-gray-800 dark:border-gray-700">
         <div class="flex flex-wrap gap-6 justify-between">

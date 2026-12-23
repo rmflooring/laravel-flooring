@@ -38,7 +38,13 @@ class QuickBooksController extends Controller
             'qbo_refund_account_id'        => Setting::get('qbo_refund_account_id', ''),
         ];
 
-        return view('admin.settings.quickbooks', compact('connection', 'recentLogs', 'settings'));
+        $missingPayments = \App\Models\InvoicePayment::missingFromQbo()
+            ->with(['invoice', 'customerPayment'])
+            ->orderBy('payment_date')
+            ->limit(100)
+            ->get();
+
+        return view('admin.settings.quickbooks', compact('connection', 'recentLogs', 'settings', 'missingPayments'));
     }
 
     public function saveSettings(Request $request)
