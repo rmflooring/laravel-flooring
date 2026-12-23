@@ -66,8 +66,18 @@ class AgentRunner
             }
 
             // Thinking blocks must go back to the API unchanged, so append the whole
-            // response content as-is.
-            $messages[] = ['role' => 'assistant', 'content' => $content];
+            // response content as-is. The one exception: a tool called with no
+            // arguments comes back as input {}, which json() decodes to [] and would
+            // be sent back as a JSON array; the API rejects that ("Input should be an
+            // object"). Found live 2026-12-23: describe_data takes no inputs, so every
+            // Agent page data question failed. Only this copy is changed; $toolUses
+            // (what the tools run with) keeps the plain array.
+            $messages[] = ['role' => 'assistant', 'content' => array_map(
+                fn (array $b) => ($b['type'] ?? null) === 'tool_use' && empty($b['input'])
+                    ? array_merge($b, ['input' => new \stdClass()])
+                    : $b,
+                $content
+            )];
 
             // All tool results for one response go back in a single user message.
             $toolResults = [];
