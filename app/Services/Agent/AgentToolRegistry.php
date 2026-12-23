@@ -743,6 +743,55 @@ class AgentToolRegistry
                 ],
             ],
             [
+                'name' => 'search_stock_catalog',
+                'description' => 'Search the product catalog for a stock purchase order (not tied to a sale): product_style_id, '
+                    . 'full name, unit, cost, box size when sold by the box, and the usual vendor. Use before create_stock_purchase_order.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'query' => ['type' => 'string', 'description' => 'Words from the product: type, manufacturer, line, style, colour or SKU.'],
+                        'vendor' => ['type' => 'string', 'description' => 'Only that vendor\'s products, if the user named one.'],
+                    ],
+                    'required' => ['query'],
+                ],
+            ],
+            [
+                'name' => 'create_stock_purchase_order',
+                'description' => 'Create a purchase order for stock that is NOT tied to a sale (for inventory), for ONE vendor. '
+                    . 'Delivered to the warehouse, another address, or picked up. Saved as Pending and NOT sent to the vendor. '
+                    . 'For material for a sale, use create_purchase_order instead.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'vendor' => ['type' => 'string', 'description' => 'Vendor name or id.'],
+                        'items' => [
+                            'type' => 'array',
+                            'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'product_style_id' => ['type' => 'integer', 'description' => 'From search_stock_catalog.'],
+                                    'item_name' => ['type' => 'string', 'description' => 'Only for something not in the catalog.'],
+                                    'unit' => ['type' => 'string', 'description' => 'Only for something not in the catalog, e.g. EA, BX, SF.'],
+                                    'quantity' => ['type' => 'number'],
+                                    'cost_price' => ['type' => 'number', 'description' => 'Only if the user gave a cost; required for something not in the catalog.'],
+                                    'round_to_boxes' => ['type' => 'boolean', 'description' => 'Only after the tool asked: true rounds up to full boxes, false orders the exact quantity.'],
+                                    'notes' => ['type' => 'string', 'description' => 'Note for the vendor on this line, only if given.'],
+                                ],
+                                'required' => ['quantity'],
+                            ],
+                        ],
+                        'fulfillment_method' => ['type' => 'string', 'enum' => ['delivery_warehouse', 'delivery_custom', 'pickup'],
+                            'description' => 'Delivered to our warehouse, to another address, or picked up.'],
+                        'delivery_address' => ['type' => 'string', 'description' => 'Only for delivery_custom.'],
+                        'expected_delivery_date' => ['type' => 'string', 'description' => 'YYYY-MM-DD, only if the user gave one.'],
+                        'pickup_date' => ['type' => 'string', 'description' => 'YYYY-MM-DD, for pickup if given.'],
+                        'pickup_time' => ['type' => 'string', 'description' => 'HH:MM 24h, for pickup if given.'],
+                        'special_instructions' => ['type' => 'string', 'description' => 'Notes for the vendor, only if the user gave some.'],
+                    ],
+                    'required' => ['vendor', 'items', 'fulfillment_method'],
+                ],
+            ],
+            [
                 'name' => 'check_material_coverage',
                 'description' => 'Material coverage for a sale (or every sale of a job): for each material line, how much is '
                     . 'needed, already allocated from inventory, still owed on open purchase orders, still needed, and how '

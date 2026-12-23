@@ -169,6 +169,8 @@ class AgentChatService
                 'create_estimate' => $this->writeResult($this->estimates->createEstimate($user, $chat, $input)),
                 'list_materials_to_order' => [$this->purchaseOrders->listMaterials($user, $input), 'find'],
                 'create_purchase_order' => $this->writeResult($this->purchaseOrders->createPurchaseOrder($user, $chat, $input)),
+                'search_stock_catalog' => [$this->purchaseOrders->searchStockCatalog($user, $input), 'find'],
+                'create_stock_purchase_order' => $this->writeResult($this->purchaseOrders->createStockPurchaseOrder($user, $chat, $input)),
                 'check_material_coverage' => [$this->inventory->checkCoverage($user, $input), 'find'],
                 'allocate_from_inventory' => $this->writeResult($this->inventory->allocate($user, $chat, $input)),
                 'list_returnable_material' => [$this->rfcs->listReturnable($user, $input), 'find'],
@@ -353,6 +355,8 @@ class AgentChatService
               (search_estimate_catalog).
             - Order material: create a purchase order on an approved sale (list_materials_to_order, then
               create_purchase_order). It's saved as Pending; you never send it to the vendor.
+            - Order stock for inventory, not for a sale (search_stock_catalog, then
+              create_stock_purchase_order). Also Pending and never sent.
             - Material coverage: what each material line on a sale still needs and whether stock in
               inventory can cover it (check_material_coverage), and allocate that stock to the sale's pick
               ticket (allocate_from_inventory, only after the user confirms the plan).
@@ -423,6 +427,21 @@ class AgentChatService
               address, or picked up. If they didn't say, ask once. Only pass dates and notes they gave.
             - After creating, say the PO number, vendor, lines and cost total, pass on every heads_up,
               and remind them it's Pending: they review it and send it to the vendor from the PO page.
+
+            Ordering stock for inventory (no sale):
+            - Use this when the user wants material for the warehouse/stock, not for a job. If it's unclear whether
+              it's for a sale or for stock, ask.
+            - Find each product with search_stock_catalog. If the right one is clear, use it; if several fit, ask
+              which, naming them briefly. If nothing fits, ask whether to order it as a non-catalog item, and then
+              you need its name, unit and cost.
+            - Use the quantity the user gave. If the tool says a product is sold in boxes and the quantity isn't
+              full boxes, ask whether to round up, then call again with round_to_boxes.
+            - Cost comes from the catalog; only pass cost_price if the user stated one.
+            - One PO is one vendor. If the user didn't name the vendor, use the product's usual vendor and say so;
+              if products are usually from different vendors, make one PO per vendor (say so first).
+            - Delivery: to the warehouse, another address, or picked up; if they didn't say, ask once.
+            - After creating, say the PO number, vendor, lines and cost total, pass on every heads_up, and remind
+              them it's Pending: they review it and send it to the vendor from the PO page.
 
             Allocating material from inventory:
             - Pass the sale_number the user gave ("sale #245" is sale_number 245; it is NOT the sale_id), or

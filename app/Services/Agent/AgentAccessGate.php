@@ -51,6 +51,8 @@ class AgentAccessGate
         'create_estimate' => ['start_estimates'],
         'list_materials_to_order' => ['create_purchase_orders'],
         'create_purchase_order' => ['create_purchase_orders'],
+        'search_stock_catalog' => ['create_purchase_orders'],
+        'create_stock_purchase_order' => ['create_purchase_orders'],
         'check_material_coverage' => ['allocate_inventory'],
         'allocate_from_inventory' => ['allocate_inventory'],
         'list_returnable_material' => ['create_rfcs'],

@@ -459,6 +459,23 @@ Safety layers, all in `DataQueryTools`:
 
 The system prompt has a "how the data fits together" section (sales vs estimates, catalog link vs free-text product columns on lines, cancelled/removed/soft-deleted rows, never sum across units).
 
+## Stock purchase orders (no sale) (2026-12-23) — Agent page only
+
+`search_stock_catalog` + `create_stock_purchase_order` in `PurchaseOrderTools`, under the existing
+`create_purchase_orders` agent action (FM `create purchase orders`). Makes what the "New stock PO" form makes
+(`PurchaseOrderController::storeStock`): no sale/job, Pending, never sent; delivered to the warehouse, another
+address, or pickup (job site refused); pickup with day+time goes on the warehouse calendar.
+- Catalog search = the form's `catalogSearch()` (called with a Request), so names/cost/unit/box size match.
+- Catalog line: name built like the form (type — manufacturer — line — style — colour), unit from the line,
+  catalog cost unless the user gave one (heads_up if $0). Non-catalog line needs name + cost (unit optional).
+- Box-sold products: a quantity that isn't full boxes is refused with the rounding question; the agent asks and
+  passes `round_to_boxes` (true = round up, false = exact), mirroring the form's box prompt.
+- heads_up: product usually from another vendor, vendor without email, pickup without a time.
+- Recorded as `create_purchase_order`, so undo uses the same PO checks. Not on the email agent: email writes
+  are held to the task's job and a stock PO has none.
+- Verified in tinker on the dev DB (rolled back): search, catalog + non-catalog lines, box rounding ask/round,
+  validation (job site, no cost, no address, unknown vendor), undo, permission, page-only.
+
 ## Material coverage and allocating stock (2026-12-23) — Agent page and email
 
 `check_material_coverage` (read-only) and `allocate_from_inventory` (write) in

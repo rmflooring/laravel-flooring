@@ -244,6 +244,238 @@ class PurchaseOrderTools
         ];
     }
 
+    // ── search_stock_catalog ────────────────────────────────────────────────
+
+    /** Catalog products for a stock PO: the same search the stock PO form uses (with cost and box size). */
+    public function searchStockCatalog(User $user, array $in): array
+    {
+        if (! $this->allowed($user, 'create purchase orders')) {
+            return $this->denied('create purchase orders');
+        }
+
+        $q = trim((string) ($in['query'] ?? ''));
+        if (mb_strlen($q) < 2) {
+            throw new AgentToolValidationException('Give at least 2 characters to search for.');
+        }
+
+        $vendorId = 0;
+        if (! empty($in['vendor'])) {
+            $vendorId = $this->vendor($in['vendor'], $this->po()->orderableVendors())->id;
+        }
+
+        $rows = collect($this->po()->catalogSearch(new \Illuminate\Http\Request(['q' => $q, 'vendor_id' => $vendorId]))->getData(true));
+        $vendors = Vendor::whereIn('id', $rows->pluck('vendor_id')->filter()->unique())->pluck('company_name', 'id');
+
+        return [
+            'result' => [
+                'products' => $rows->map(fn ($r) => array_filter([
+                    'product_style_id' => $r['product_style_id'],
+                    'name' => $r['item_name'],
+                    'unit' => $r['unit'] ?: null,
+                    'cost_price' => $r['cost_price'],
+                    'box_size' => $r['use_box_qty'] && $r['units_per'] > 0 ? $r['units_per'] : null,
+                    'usual_vendor' => $vendors[$r['vendor_id']] ?? null,
+                ], fn ($v) => $v !== null))->values()->all(),
+                'note' => $rows->count() >= 25 ? 'Only the first 25 matches; search more specifically if the product isn\'t here.' : null,
+            ],
+            'cards' => [],
+            'summary' => "search_stock_catalog(\"{$q}\"): " . $rows->count() . ' product(s)',
+        ];
+    }
+
+    // ── create_stock_purchase_order ─────────────────────────────────────────
+
+    /**
+     * A purchase order for stock, not tied to a sale — what the "New stock PO" form makes
+     * (PurchaseOrderController::storeStock): no sale or job, delivered to the warehouse, another
+     * address, or picked up. Saved as Pending and never sent; received stock goes into inventory
+     * unallocated. Catalog lines take the catalog name, unit and cost (unless the user gave a
+     * cost); like the form, a box-sold product's quantity is only rounded to full boxes when the
+     * user said so.
+     */
+    public function createStockPurchaseOrder(User $user, ?AgentChat $chat, array $in): array
+    {
+        if (! $this->allowed($user, 'create purchase orders')) {
+            return $this->denied('create purchase orders');
+        }
+
+        $vendors = $this->po()->orderableVendors();
+        $vendor = $this->vendor($in['vendor'] ?? null, $vendors);
+
+        $method = (string) ($in['fulfillment_method'] ?? '');
+        if (! in_array($method, ['delivery_warehouse', 'delivery_custom', 'pickup'], true)) {
+            throw new AgentToolValidationException('Ask whether the stock is delivered to the warehouse, delivered somewhere else, or picked up.');
+        }
+        $custom = trim((string) ($in['delivery_address'] ?? '')) ?: null;
+        if ($method === 'delivery_custom' && ! $custom) {
+            throw new AgentToolValidationException('Ask for the delivery address.');
+        }
+
+        $expected = $this->date($in['expected_delivery_date'] ?? null);
+        $pickupAt = null;
+        if ($method === 'pickup' && ! empty($in['pickup_date'])) {
+            $day = $this->date($in['pickup_date']);
+            $time = trim((string) ($in['pickup_time'] ?? ''));
+            if ($time !== '') {
+                try {
+                    $pickupAt = Carbon::parse("{$day} {$time}");
+                } catch (\Exception) {
+                    throw new AgentToolValidationException("\"{$time}\" isn't a time I can read.");
+                }
+            }
+        }
+
+        $requested = collect($in['items'] ?? []);
+        if ($requested->isEmpty()) {
+            throw new AgentToolValidationException('Say what to order (product_style_id from search_stock_catalog, or a name, unit and cost for something not in the catalog).');
+        }
+
+        $styles = \App\Models\ProductStyle::with('productLine.productType', 'productLine.unit')
+            ->whereIn('id', $requested->pluck('product_style_id')->filter()->map(fn ($id) => (int) $id))
+            ->get()->keyBy('id');
+
+        $lines = [];
+        $problems = [];
+        $headsUp = [];
+        foreach ($requested as $n => $r) {
+            $qty = round((float) ($r['quantity'] ?? 0), 2);
+            $givenCost = isset($r['cost_price']) && $r['cost_price'] !== '' && $r['cost_price'] !== null ? round((float) $r['cost_price'], 2) : null;
+            $notes = trim((string) ($r['notes'] ?? '')) ?: null;
+            $styleId = (int) ($r['product_style_id'] ?? 0);
+
+            if ($styleId) {
+                $style = $styles->get($styleId);
+                if (! $style || $style->status !== 'active' || $style->productLine?->status !== 'active') {
+                    $problems[] = "Product {$styleId} isn't an active catalog product.";
+                    continue;
+                }
+                $line = $style->productLine;
+                $name = implode(' — ', array_filter([$line->productType?->name, $line->manufacturer, $line->name, $style->name, $style->color]));
+                $unit = $line->unit?->label ?? '';
+
+                if ($qty > 0 && $style->use_box_qty && (float) $style->units_per > 0) {
+                    $per = (float) $style->units_per;
+                    $boxes = round($qty / $per, 6);
+                    if (abs($boxes - round($boxes)) > 0.001) {
+                        $up = round(ceil($boxes) * $per, 4);
+                        $round = $r['round_to_boxes'] ?? null;
+                        if ($round === null) {
+                            $problems[] = "\"{$name}\" is sold in boxes of {$per} {$unit}: {$qty} is " . round($boxes, 2) . ' boxes. '
+                                . 'Ask whether to round up to ' . ceil($boxes) . " boxes ({$up} {$unit}) or order exactly {$qty}, then pass round_to_boxes.";
+                            continue;
+                        }
+                        if ($round) {
+                            $qty = $up;
+                        }
+                    }
+                }
+                if ($line->vendor_id && $line->vendor_id !== $vendor->id && ($usual = $vendors->firstWhere('id', $line->vendor_id))) {
+                    $headsUp[] = "\"{$name}\" is usually ordered from {$usual->company_name}.";
+                }
+                $cost = $givenCost ?? (float) $style->cost_price;
+                if ($givenCost === null && $cost <= 0) {
+                    $headsUp[] = "\"{$name}\" has no cost in the catalog, so it's on the PO at \$0.00; set the cost on the PO.";
+                }
+            } else {
+                $name = trim((string) ($r['item_name'] ?? ''));
+                $unit = trim((string) ($r['unit'] ?? ''));
+                $cost = $givenCost;
+                if ($name === '') {
+                    $problems[] = 'Line ' . ($n + 1) . ' needs a catalog product_style_id, or a name for something not in the catalog.';
+                    continue;
+                }
+                if ($cost === null) {
+                    $problems[] = "\"{$name}\" isn't from the catalog, so ask for its cost.";
+                    continue;
+                }
+                $styleId = null;
+            }
+
+            if ($qty <= 0) {
+                $problems[] = "\"{$name}\" needs a quantity above 0.";
+                continue;
+            }
+
+            $lines[] = ['style_id' => $styleId ?: null, 'name' => mb_substr($name, 0, 255), 'unit' => $unit, 'qty' => $qty, 'cost' => $cost, 'notes' => $notes];
+        }
+        if ($problems) {
+            throw new AgentToolValidationException(implode(' ', $problems));
+        }
+
+        $address = $this->po()->resolveDeliveryAddress($method, $custom, null);
+        $notes = trim((string) ($in['special_instructions'] ?? '')) ?: null;
+
+        $po = DB::transaction(function () use ($vendor, $method, $address, $expected, $notes, $pickupAt, $lines, $user) {
+            $po = PurchaseOrder::create([
+                'sale_id' => null,
+                'opportunity_id' => null,
+                'vendor_id' => $vendor->id,
+                'status' => 'pending',
+                'expected_delivery_date' => $expected,
+                'fulfillment_method' => $method,
+                'delivery_address' => $address,
+                'special_instructions' => $notes,
+                'pickup_at' => $pickupAt,
+                'ordered_by' => $user->id,
+                'created_by' => $user->id,
+                'updated_by' => $user->id,
+            ]);
+
+            foreach ($lines as $i => $line) {
+                PurchaseOrderItem::create([
+                    'purchase_order_id' => $po->id,
+                    'sale_item_id' => null,
+                    'product_style_id' => $line['style_id'],
+                    'item_name' => $line['name'],
+                    'quantity' => $line['qty'],
+                    'unit' => $line['unit'] ?: null,
+                    'cost_price' => $line['cost'],
+                    'po_notes' => $line['notes'],
+                    'sort_order' => $i,
+                ]);
+            }
+
+            return $po;
+        });
+
+        if ($po->pickup_at) {
+            $this->po()->syncCalendarCreate($po);
+        }
+        $po->refresh()->load('items', 'vendor');
+
+        // Same action type as a sale PO, so undo uses the same checks (still pending, not sent/received/billed)
+        $action = $this->actions->record($chat, $user, 'create_purchase_order', 'purchase_order', $po->id, null, [
+            'status' => $po->status,
+            'updated_at' => $po->getRawOriginal('updated_at'),
+        ]);
+
+        if (! $vendor->email) {
+            $headsUp[] = "{$vendor->company_name} has no email on file, so the PO can't be emailed from Floor Manager.";
+        }
+        if ($method === 'pickup' && ! $pickupAt) {
+            $headsUp[] = 'No pickup day and time yet, so nothing went on the warehouse calendar.';
+        }
+
+        return [
+            'result' => [
+                'created' => true,
+                'po_number' => $po->po_number,
+                'status' => 'Pending (not sent to the vendor)',
+                'for' => 'Stock (not tied to a sale); received stock goes into inventory unallocated',
+                'vendor' => $vendor->company_name,
+                'lines' => $po->items->map(fn ($i) => "{$i->item_name}: " . (float) $i->quantity . " {$i->unit} at \$" . number_format((float) $i->cost_price, 2))->all(),
+                'cost_total' => round($po->grand_total, 2),
+                'fulfillment' => $po->fulfillment_label . ($address ? " ({$address})" : ''),
+                'pickup_on_calendar' => $po->calendar_event_id ? true : null,
+                'heads_up' => array_values(array_unique($headsUp)),
+                'action_id' => $action->id,
+            ],
+            'cards' => [$this->withAction($this->poCard($po), $action)],
+            'summary' => "create_stock_purchase_order: PO {$po->po_number} to {$vendor->company_name}, "
+                . $po->items->count() . ' line(s), cost ' . round($po->grand_total, 2),
+        ];
+    }
+
     public function poCard(PurchaseOrder $po, ?Sale $sale = null): array
     {
         $sale ??= $po->sale;
@@ -255,7 +487,7 @@ class PurchaseOrderTools
             'title' => "PO {$po->po_number} · " . ($po->vendor?->company_name ?? 'Vendor'),
             'badge' => $po->status_label,
             'lines' => array_values(array_filter([
-                $sale ? "Sale {$sale->sale_number}" . ($sale->customer_name ? " · {$sale->customer_name}" : '') : null,
+                $sale ? "Sale {$sale->sale_number}" . ($sale->customer_name ? " · {$sale->customer_name}" : '') : 'Stock (not tied to a sale)',
                 $po->items->count() . ' ' . ($po->items->count() === 1 ? 'line' : 'lines') . ', cost $' . number_format($po->grand_total, 2),
                 $po->fulfillment_label . ($po->pickup_at ? ' ' . $po->pickup_at->format('D M j, g:i A') : '')
                     . ($po->expected_delivery_date ? ' · expected ' . $po->expected_delivery_date->format('D M j') : ''),

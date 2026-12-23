@@ -11,6 +11,7 @@
         'search_knowledge_base' => 'Searched knowledge base',
         'search_estimate_catalog' => 'Searched price catalog', 'create_estimate' => 'Started estimate',
         'list_materials_to_order' => 'Checked materials to order', 'create_purchase_order' => 'Created purchase order',
+        'search_stock_catalog' => 'Searched catalog for stock', 'create_stock_purchase_order' => 'Created stock purchase order',
         'check_material_coverage' => 'Checked material coverage', 'allocate_from_inventory' => 'Allocated stock',
         'list_returnable_material' => 'Checked returnable material', 'create_rfc' => 'Created RFC', 'receive_rfc' => 'Received RFC',
         'describe_data' => 'Looked at the data tables', 'run_query' => 'Queried the data',
