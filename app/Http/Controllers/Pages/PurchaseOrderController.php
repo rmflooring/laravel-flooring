@@ -233,7 +233,7 @@ class PurchaseOrderController extends Controller
 
     public function create(Sale $sale)
     {
-        if ($sale->status === 'change_in_progress') {
+        if ($sale->hasActiveChangeOrder()) {
             return redirect()
                 ->route('pages.sales.show', $sale)
                 ->with('error', 'This sale has an active Change Order. Purchase Orders cannot be created until the Change Order is approved or cancelled.');
@@ -516,6 +516,12 @@ class PurchaseOrderController extends Controller
 
     public function store(Request $request, Sale $sale)
     {
+        if ($sale->hasActiveChangeOrder()) {
+            return redirect()
+                ->route('pages.sales.show', $sale)
+                ->with('error', 'This sale has an active Change Order. Purchase Orders cannot be created until the Change Order is approved or cancelled.');
+        }
+
         if (! $sale->isApprovedForWork()) {
             return redirect()
                 ->route('pages.sales.show', $sale)

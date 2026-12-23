@@ -73,7 +73,7 @@ class WorkOrderController extends Controller
 
     public function create(Sale $sale)
     {
-        if ($sale->status === 'change_in_progress') {
+        if ($sale->hasActiveChangeOrder()) {
             return redirect()
                 ->route('pages.sales.show', $sale)
                 ->with('error', 'This sale has an active Change Order. Work Orders cannot be created until the Change Order is approved or cancelled.');
@@ -94,7 +94,7 @@ class WorkOrderController extends Controller
 
     public function store(Sale $sale, Request $request)
     {
-        if ($sale->status === 'change_in_progress') {
+        if ($sale->hasActiveChangeOrder()) {
             return redirect()
                 ->route('pages.sales.show', $sale)
                 ->with('error', 'This sale has an active Change Order. Work Orders cannot be created until it is resolved.');

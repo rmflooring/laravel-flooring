@@ -2290,6 +2290,14 @@
         ];
     @endphp
 
+    @if($sale->status === 'change_in_progress')
+        {{-- No dropdown: it had no Change In Progress option, so saving the form during a
+             change order silently set the sale back to Open. Approve or cancel the CO instead. --}}
+        <div class="flex items-center gap-2">
+            <span class="px-3 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">Change In Progress</span>
+        </div>
+        <p class="text-xs text-gray-500">Locked while a change order is open. Approve or cancel the change order to change the status.</p>
+    @else
     <div class="flex items-center gap-2">
         <select name="status"
           class="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg p-2.5">
@@ -2305,6 +2313,7 @@
             {{ $statusLabels[$currentStatus] ?? ucfirst($currentStatus) }}
         </span>
     </div>
+    @endif
 </div>
 
 </div>

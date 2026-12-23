@@ -292,7 +292,7 @@ class PurchaseOrderTools
 
     private function blockReason(Sale $sale): ?string
     {
-        if ($sale->status === 'change_in_progress') {
+        if ($sale->hasActiveChangeOrder()) {
             return "Sale {$sale->sale_number} has a change order in progress. POs can't be made until it's approved or cancelled.";
         }
         if (! $sale->isApprovedForWork()) {

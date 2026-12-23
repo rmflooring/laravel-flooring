@@ -57,6 +57,34 @@ class Sale extends Model implements Auditable
 
             throw new \RuntimeException('Could not generate a unique sale number.');
         });
+
+        // While a change order is open (draft/sent) the sale stays Change In Progress.
+        // Saving the sale form, emailing the sale or invoicing used to knock it back to
+        // Open/Sent/Approved, which reopened POs and work orders for unapproved changes.
+        // Approving or cancelling the CO closes it first, so those still move the sale on.
+        static::updating(function (Sale $sale) {
+            if ($sale->isDirty('status')
+                && $sale->status !== 'change_in_progress'
+                && $sale->hasOpenChangeOrder()) {
+                \Illuminate\Support\Facades\Log::info('[Sale] kept Change In Progress while a change order is open', [
+                    'sale_id'   => $sale->id,
+                    'attempted' => $sale->status,
+                ]);
+                $sale->status = 'change_in_progress';
+            }
+        });
+    }
+
+    /** A draft or sent change order exists, so the sale's items hold unapproved changes. */
+    public function hasOpenChangeOrder(): bool
+    {
+        return SaleChangeOrder::where('sale_id', $this->id)->whereIn('status', ['draft', 'sent'])->exists();
+    }
+
+    /** Change In Progress, or an open change order: no new POs or work orders. */
+    public function hasActiveChangeOrder(): bool
+    {
+        return $this->status === 'change_in_progress' || $this->hasOpenChangeOrder();
     }
 
     public function deposits(): HasMany
