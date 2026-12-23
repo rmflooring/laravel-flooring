@@ -48,6 +48,13 @@ Schedule::command('push:send-reminders')
     ->withoutOverlapping();
 
 // Sample overdue reminders — runs daily at 9am, emails + SMS customers with overdue samples
+// Time clock: push a reminder to anyone still clocked in an hour after their shift, and
+// close shifts left open past midnight (at the scheduled end, flagged for admin review).
+Schedule::command('time-clock:forgotten')
+    ->everyFifteenMinutes()
+    ->name('time-clock-forgotten')
+    ->withoutOverlapping();
+
 Schedule::command('samples:send-reminders')
     ->dailyAt('09:00')
     ->timezone('America/Vancouver')

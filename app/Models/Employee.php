@@ -31,6 +31,8 @@ class Employee extends Model
         'employee_role_id',
         'role_other',
         'status',
+        'tracks_time',
+        'user_id',
         'notes',
         'created_by',
         'updated_by',
@@ -40,6 +42,7 @@ class Employee extends Model
         'date_of_birth' => 'date',
         'hire_date' => 'date',
         'sin_on_file' => 'boolean',
+        'tracks_time' => 'boolean',
     ];
 
     // Relationships
@@ -51,6 +54,32 @@ class Employee extends Model
     public function role()
     {
         return $this->belongsTo(EmployeeRole::class, 'employee_role_id');
+    }
+
+    // Time tracking: the login this employee clocks in with
+    public function user()
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    public function schedules()
+    {
+        return $this->hasMany(EmployeeSchedule::class)->orderBy('weekday');
+    }
+
+    public function scheduleOverrides()
+    {
+        return $this->hasMany(EmployeeScheduleOverride::class)->orderBy('date');
+    }
+
+    public function timeEntries()
+    {
+        return $this->hasMany(TimeEntry::class);
+    }
+
+    public function getFullNameAttribute(): string
+    {
+        return trim("{$this->first_name} {$this->last_name}");
     }
 
     /**

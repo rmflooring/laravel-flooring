@@ -66,6 +66,11 @@ class PushNotificationService
             'help'        => 'One hour before a showroom visit you are hosting.',
             'permissions' => null,
         ],
+        'time_clock' => [
+            'label'       => 'Clock-out reminders',
+            'help'        => 'You are still clocked in an hour after your scheduled end.',
+            'permissions' => null,
+        ],
     ];
 
     /** Minutes before an RFM / showroom visit that its reminder is pushed */

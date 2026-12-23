@@ -64,6 +64,33 @@
                     </a>
                 </li>
 
+                {{-- Time clock (only for employees an admin has set to track time) --}}
+                @php
+                    $sbClock    = app(\App\Services\TimeClockService::class);
+                    $sbEmployee = $sbClock->employeeFor(auth()->user());
+                    $sbOpen     = $sbEmployee ? $sbClock->openEntry($sbEmployee) : null;
+                @endphp
+                @if ($sbEmployee)
+                    <li>
+                        <div class="flex items-center gap-2 rounded-lg px-3 py-2">
+                            <a href="{{ route('pages.time-clock.my-hours') }}" class="flex items-center gap-3 flex-1 min-w-0 text-gray-700 hover:text-gray-900 dark:text-gray-200" title="My hours">
+                                <svg class="h-5 w-5 flex-shrink-0" style="color:{{ $sbOpen ? '#16a34a' : '#6b7280' }}" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/>
+                                </svg>
+                                <span class="sidebar-label text-sm truncate">
+                                    {{ $sbOpen ? 'In since ' . $sbOpen->clock_in_at->format('g:i A') : 'My Hours' }}
+                                </span>
+                            </a>
+                            <form method="POST" action="{{ route($sbOpen ? 'pages.time-clock.out' : 'pages.time-clock.in') }}" class="sidebar-label" onsubmit="this.querySelector('button').disabled = true">
+                                @csrf
+                                <button type="submit" class="rounded-md px-2 py-1 text-xs font-bold text-white whitespace-nowrap" style="background:{{ $sbOpen ? '#dc2626' : '#16a34a' }};">
+                                    {{ $sbOpen ? 'Clock Out' : 'Clock In' }}
+                                </button>
+                            </form>
+                        </div>
+                    </li>
+                @endif
+
                 {{-- Calendar --}}
                 <li>
                     <a href="{{ route('pages.calendar.index') }}"
@@ -648,6 +675,14 @@
                                     Employees
                                 </a>
                             </li>
+                            @role('admin')
+                                <li>
+                                    <a href="{{ route('admin.time-tracking.index') }}"
+                                       class="block rounded-lg px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800">
+                                        Time Tracking
+                                    </a>
+                                </li>
+                            @endrole
                             <li>
                                 <a href="{{ url('/admin/project-managers') }}"
                                    class="block rounded-lg px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800">

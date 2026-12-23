@@ -267,6 +267,31 @@ Route::prefix('admin')
             Route::put('/settings/shop', [\App\Http\Controllers\Admin\ShopSettingsController::class, 'update'])
                 ->name('settings.shop.update');
 
+            // Time tracking: settings, who clocks in, approved schedules
+            Route::prefix('time-tracking')->name('time-tracking.')->controller(\App\Http\Controllers\Admin\TimeTrackingController::class)->group(function () {
+                Route::get('/', 'index')->name('index');
+                Route::put('/settings', 'updateSettings')->name('settings');
+                Route::put('/employees/{employee}', 'updateEmployee')->name('employee');
+                Route::get('/employees/{employee}/schedule', 'schedule')->name('schedule');
+                Route::put('/employees/{employee}/schedule', 'updateSchedule')->name('schedule.update');
+                Route::post('/employees/{employee}/overrides', 'storeOverride')->name('overrides.store');
+                Route::delete('/employees/{employee}/overrides/{override}', 'destroyOverride')->name('overrides.destroy');
+
+                // Approvals, timesheets, corrections, pay period lock, payroll export
+                Route::get('/approvals', 'approvals')->name('approvals');
+                Route::post('/entries/{entry}/review-extra', 'reviewExtra')->name('entries.review-extra');
+                Route::post('/entries/{entry}/confirm-auto-closed', 'confirmAutoClosed')->name('entries.confirm-auto-closed');
+                Route::put('/entries/{entry}', 'updateEntry')->name('entries.update');
+                Route::delete('/entries/{entry}', 'destroyEntry')->name('entries.destroy');
+                Route::post('/employees/{employee}/review-overtime', 'reviewOvertime')->name('review-overtime');
+                Route::post('/employees/{employee}/entries', 'storeEntry')->name('entries.store');
+                Route::get('/timesheets', 'timesheets')->name('timesheets');
+                Route::get('/timesheets/export', 'export')->name('export');
+                Route::post('/timesheets/lock', 'lockPeriod')->name('lock');
+                Route::post('/timesheets/unlock', 'unlockPeriod')->name('unlock');
+                Route::get('/timesheets/{employee}', 'employeeTimesheet')->name('employee-timesheet');
+            });
+
             Route::get('/settings/sms-templates', [\App\Http\Controllers\Admin\AdminSmsTemplateController::class, 'index'])
                 ->name('settings.sms-templates.index');
             Route::post('/settings/sms-templates/{type}', [\App\Http\Controllers\Admin\AdminSmsTemplateController::class, 'save'])
@@ -921,6 +946,11 @@ Route::prefix('pages')
         Route::post('opportunities/api/parent-customers', [OpportunityController::class, 'storeParentCustomer'])
             ->middleware('role_or_permission:admin|create customers')
             ->name('opportunities.api.parent-customers.store');
+
+        // Time clock (only employees an admin has set to track time; checked in the controller)
+        Route::post('time-clock/in', [\App\Http\Controllers\Pages\TimeClockController::class, 'clockIn'])->name('time-clock.in');
+        Route::post('time-clock/out', [\App\Http\Controllers\Pages\TimeClockController::class, 'clockOut'])->name('time-clock.out');
+        Route::get('my-hours', [\App\Http\Controllers\Pages\TimeClockController::class, 'myHours'])->name('time-clock.my-hours');
 
         Route::resource('opportunities', OpportunityController::class);
         Route::post('opportunities/{opportunity}/deactivate', [OpportunityController::class, 'deactivate'])
@@ -2297,6 +2327,11 @@ Route::prefix('m')->name('mobile.')->group(function () {
 // ─── Mobile views ─────────────────────────────────────────────────────────────
 Route::middleware(['auth.mobile'])->prefix('m')->name('mobile.')->group(function () {
     Route::get('/', fn () => view('mobile.home'))->name('home');
+
+    // Time clock
+    Route::post('time-clock/in', [\App\Http\Controllers\Pages\TimeClockController::class, 'clockIn'])->name('time-clock.in');
+    Route::post('time-clock/out', [\App\Http\Controllers\Pages\TimeClockController::class, 'clockOut'])->name('time-clock.out');
+    Route::get('my-hours', [\App\Http\Controllers\Pages\TimeClockController::class, 'mobileHours'])->name('time-clock.my-hours');
 
     // PDFs inside the app (a PDF opened as its own page there has no way back)
     Route::get('document', [\App\Http\Controllers\Mobile\DocumentViewerController::class, 'show'])->name('document');

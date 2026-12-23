@@ -6,6 +6,9 @@
         <p class="text-xl font-bold text-gray-900 dark:text-white mt-0.5">{{ auth()->user()->name }}</p>
     </div>
 
+    {{-- Time clock (only for employees an admin has set to track time) --}}
+    @include('partials.time-clock-card', ['mobile' => true])
+
     {{-- Navigation cards --}}
     <div class="space-y-2">
 

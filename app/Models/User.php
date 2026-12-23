@@ -95,4 +95,10 @@ class User extends Authenticatable
             ->get()
             ->sum(fn ($thread) => $thread->unreadCountFor($this->id));
     }
+
+    /** The employee record this login clocks in as (set in Admin → Time Tracking). */
+    public function employee()
+    {
+        return $this->hasOne(Employee::class);
+    }
 }

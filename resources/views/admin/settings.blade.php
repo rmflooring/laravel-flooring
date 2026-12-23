@@ -94,6 +94,9 @@
                         <a href="{{ route('admin.settings.shop') }}" class="bg-gray-700 hover:bg-gray-800 text-white font-medium py-3 px-6 rounded-lg text-center block">
                             Shop Settings
                         </a>
+                        <a href="{{ route('admin.time-tracking.index') }}" class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 px-6 rounded-lg text-center block">
+                            Time Tracking
+                        </a>
                         <a href="{{ route('admin.payment-terms.index') }}" class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 px-6 rounded-lg text-center block">
                             Payment Terms
                         </a>
